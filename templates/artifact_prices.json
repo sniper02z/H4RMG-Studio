@@ -1,0 +1,19 @@
+{
+  "Description": "Editable prices for the Artifact Buyer Shop (Quest Hut). TierPrices apply to all artifacts by tier; Overrides let you customize any specific artifact by keyword (set 0 to never buy, e.g. Grail).",
+  "TierPrices": {
+    "Item": 100,
+    "Potion": 75,
+    "Wand": 300,
+    "Treasure": 300,
+    "Minor": 500,
+    "Major": 2000,
+    "Relic": 10000
+  },
+  "Overrides": {
+    "grail": 0,
+    "boots_of_speed": 1200,
+    "ring_of_speed": 1000,
+    "equestrians_gloves": 600,
+    "wayfaring_boots": 3500
+  }
+}

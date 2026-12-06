@@ -1,0 +1,12 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.log
+out/
+dist/
+Samples/
+docs/spec_html/
+docs/*.zip
+templates/rmg_preferences.json

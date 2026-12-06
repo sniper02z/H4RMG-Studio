@@ -1,0 +1,134 @@
+{
+  "Name": "H4 Asymmetric Siege 4P (Large)",
+  "Description": "Unbalanced template: Red is penned into a small rugged mountain citadel while other players rule sprawling empires.",
+  "MapSize": "Large",
+  "Geography": "InlandLakes",
+  "EnablePortals": true,
+  "AntiStealGuards": false,
+  "HasUnderground": true,
+  "PlayerCount": 4,
+  "Zones": [
+    {
+      "Id": 1,
+      "Name": "Small Citadel (Red)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 0,
+      "AnchorX": 0.28,
+      "AnchorY": 0.24,
+      "Weight": 0.55,
+      "Terrain": "RoughRocky",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 1,
+      "GoldMines": 1,
+      "TreasureBudget": 14000,
+      "MinGuardValue": 600,
+      "MaxGuardValue": 3500
+    },
+    {
+      "Id": 2,
+      "Name": "Sprawling Empire (Blue)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 1,
+      "AnchorX": 0.72,
+      "AnchorY": 0.74,
+      "Weight": 1.45,
+      "Terrain": "GrassLush",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 3,
+      "GoldMines": 1,
+      "TreasureBudget": 36000,
+      "MinGuardValue": 700,
+      "MaxGuardValue": 6000
+    },
+    {
+      "Id": 3,
+      "Name": "Northern Steppe (Green)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 2,
+      "AnchorX": 0.74,
+      "AnchorY": 0.28,
+      "Weight": 1.25,
+      "Terrain": "SandDesert",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 28000,
+      "MinGuardValue": 700,
+      "MaxGuardValue": 5500
+    },
+    {
+      "Id": 4,
+      "Name": "Southern Swamps (Orange)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 3,
+      "AnchorX": 0.26,
+      "AnchorY": 0.72,
+      "Weight": 1.05,
+      "Terrain": "SwampShallow",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 0,
+      "TreasureBudget": 22000,
+      "MinGuardValue": 700,
+      "MaxGuardValue": 5000
+    },
+    {
+      "Id": 5,
+      "Name": "Contested Crown Valley",
+      "Type": "Treasure",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.5,
+      "AnchorY": 0.5,
+      "Weight": 1.15,
+      "Terrain": "VolcanicCool",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 3,
+      "GoldMines": 2,
+      "TreasureBudget": 68000,
+      "MinGuardValue": 6500,
+      "MaxGuardValue": 26000
+    }
+  ],
+  "Connections": [
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 5,
+      "GuardValue": 8500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 5,
+      "GuardValue": 11000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 3,
+      "ToZoneId": 5,
+      "GuardValue": 10000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 4,
+      "ToZoneId": 5,
+      "GuardValue": 9500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 3,
+      "GuardValue": 14000,
+      "HasRoad": false,
+      "IsPortal": true
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "Name": "H4 Highland Lake 1v1 (Medium)",
+  "Description": "Inspired by Beyond the Lake: a raised central mountain plateau lake with 4 downhill outflow rivers into surrounding valleys.",
+  "MapSize": "Medium",
+  "Geography": "HighlandLake",
+  "EnablePortals": true,
+  "AntiStealGuards": false,
+  "HasUnderground": false,
+  "PlayerCount": 2,
+  "Zones": [
+    {
+      "Id": 1,
+      "Name": "North-West Valley",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 0,
+      "AnchorX": 0.32,
+      "AnchorY": 0.28,
+      "Weight": 1,
+      "Terrain": "GrassLush",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 0,
+      "TreasureBudget": 22000,
+      "MinGuardValue": 800,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 2,
+      "Name": "South-East Valley",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 1,
+      "AnchorX": 0.68,
+      "AnchorY": 0.72,
+      "Weight": 1,
+      "Terrain": "GrassDry",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 0,
+      "TreasureBudget": 22000,
+      "MinGuardValue": 800,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 3,
+      "Name": "North-East Highland",
+      "Type": "Neutral",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.68,
+      "AnchorY": 0.28,
+      "Weight": 0.95,
+      "Terrain": "Snow",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 32000,
+      "MinGuardValue": 3500,
+      "MaxGuardValue": 12000
+    },
+    {
+      "Id": 4,
+      "Name": "South-West Highland",
+      "Type": "Neutral",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.32,
+      "AnchorY": 0.72,
+      "Weight": 0.95,
+      "Terrain": "Dirt",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 32000,
+      "MinGuardValue": 3500,
+      "MaxGuardValue": 12000
+    }
+  ],
+  "Connections": [
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 3,
+      "GuardValue": 6500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 4,
+      "GuardValue": 6500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 3,
+      "GuardValue": 6500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 4,
+      "GuardValue": 6500,
+      "HasRoad": true,
+      "IsPortal": false
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+{
+  "Name": "H4 Jebus 1v1 (Medium)",
+  "Description": "Balanced 1v1 template: two rich starting zones, two side expansions, and a high-value central treasure zone.",
+  "MapSize": "Medium",
+  "Geography": "InlandLakes",
+  "EnablePortals": true,
+  "AntiStealGuards": false,
+  "HasUnderground": false,
+  "PlayerCount": 2,
+  "Zones": [
+    {
+      "Id": 1,
+      "Name": "Red Start",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 0,
+      "AnchorX": 0.34,
+      "AnchorY": 0.28,
+      "Weight": 1,
+      "Terrain": "GrassLush",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 0,
+      "TreasureBudget": 22000,
+      "MinGuardValue": 800,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 2,
+      "Name": "Blue Start",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 1,
+      "AnchorX": 0.66,
+      "AnchorY": 0.72,
+      "Weight": 1,
+      "Terrain": "GrassDry",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 0,
+      "TreasureBudget": 22000,
+      "MinGuardValue": 800,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 3,
+      "Name": "Central Treasure",
+      "Type": "Treasure",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.5,
+      "AnchorY": 0.5,
+      "Weight": 1.15,
+      "Terrain": "SandDesert",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 2,
+      "GoldMines": 2,
+      "TreasureBudget": 55000,
+      "MinGuardValue": 6000,
+      "MaxGuardValue": 22000
+    },
+    {
+      "Id": 4,
+      "Name": "North-East Expansion",
+      "Type": "Neutral",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.66,
+      "AnchorY": 0.3,
+      "Weight": 0.9,
+      "Terrain": "Snow",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 26000,
+      "MinGuardValue": 2500,
+      "MaxGuardValue": 9000
+    },
+    {
+      "Id": 5,
+      "Name": "South-West Expansion",
+      "Type": "Neutral",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.34,
+      "AnchorY": 0.7,
+      "Weight": 0.9,
+      "Terrain": "Dirt",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 26000,
+      "MinGuardValue": 2500,
+      "MaxGuardValue": 9000
+    }
+  ],
+  "Connections": [
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 3,
+      "GuardValue": 12000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 3,
+      "GuardValue": 12000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 4,
+      "GuardValue": 5000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 5,
+      "GuardValue": 5000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 4,
+      "GuardValue": 5000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 5,
+      "GuardValue": 5000,
+      "HasRoad": true,
+      "IsPortal": false
+    }
+  ]
+}

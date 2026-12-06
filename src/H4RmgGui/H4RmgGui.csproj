@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>1.20.0</Version>
+    <AssemblyTitle>H4RMG Studio v1.20 — Генератор карт Heroes IV / Equilibris 3.51</AssemblyTitle>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\H4Core\H4Core.csproj" />
+    <ProjectReference Include="..\H4Rmg\H4Rmg.csproj" />
+  </ItemGroup>
+
+</Project>

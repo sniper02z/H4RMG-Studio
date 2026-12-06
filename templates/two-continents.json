@@ -1,0 +1,96 @@
+{
+  "Name": "H4 Two Continents 1v1 (Medium)",
+  "Description": "Two rich continents separated by a central navigable sea strait with Shipyards and sea treasures.",
+  "MapSize": "Medium",
+  "Geography": "TwoContinents",
+  "EnablePortals": true,
+  "AntiStealGuards": false,
+  "HasUnderground": false,
+  "PlayerCount": 2,
+  "Zones": [
+    {
+      "Id": 1,
+      "Name": "West Continent Start",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 0,
+      "AnchorX": 0.3,
+      "AnchorY": 0.36,
+      "Weight": 1,
+      "Terrain": "GrassLush",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 0,
+      "TreasureBudget": 22000,
+      "MinGuardValue": 800,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 2,
+      "Name": "West Continent North",
+      "Type": "Neutral",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.32,
+      "AnchorY": 0.64,
+      "Weight": 0.9,
+      "Terrain": "Dirt",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 26000,
+      "MinGuardValue": 2500,
+      "MaxGuardValue": 9000
+    },
+    {
+      "Id": 3,
+      "Name": "East Continent Start",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 1,
+      "AnchorX": 0.7,
+      "AnchorY": 0.64,
+      "Weight": 1,
+      "Terrain": "GrassDry",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 0,
+      "TreasureBudget": 22000,
+      "MinGuardValue": 800,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 4,
+      "Name": "East Continent South",
+      "Type": "Neutral",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.68,
+      "AnchorY": 0.36,
+      "Weight": 0.9,
+      "Terrain": "Snow",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 26000,
+      "MinGuardValue": 2500,
+      "MaxGuardValue": 9000
+    }
+  ],
+  "Connections": [
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 2,
+      "GuardValue": 5000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 3,
+      "ToZoneId": 4,
+      "GuardValue": 5000,
+      "HasRoad": true,
+      "IsPortal": false
+    }
+  ]
+}

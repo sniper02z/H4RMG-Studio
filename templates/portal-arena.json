@@ -1,0 +1,127 @@
+{
+  "Name": "H4 Portal Arena 4P (Large)",
+  "Description": "4 mountain-walled player valleys connected to the central Treasure Arena exclusively through guarded Two-Way Portals.",
+  "MapSize": "Large",
+  "Geography": "InlandLakes",
+  "EnablePortals": true,
+  "AntiStealGuards": false,
+  "HasUnderground": false,
+  "PlayerCount": 4,
+  "Zones": [
+    {
+      "Id": 1,
+      "Name": "Red Sanctuary",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 0,
+      "AnchorX": 0.4,
+      "AnchorY": 0.22,
+      "Weight": 1,
+      "Terrain": "GrassLush",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 24000,
+      "MinGuardValue": 900,
+      "MaxGuardValue": 5000
+    },
+    {
+      "Id": 2,
+      "Name": "Blue Sanctuary",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 1,
+      "AnchorX": 0.6,
+      "AnchorY": 0.78,
+      "Weight": 1,
+      "Terrain": "GrassDry",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 24000,
+      "MinGuardValue": 900,
+      "MaxGuardValue": 5000
+    },
+    {
+      "Id": 3,
+      "Name": "Green Sanctuary",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 2,
+      "AnchorX": 0.22,
+      "AnchorY": 0.56,
+      "Weight": 1,
+      "Terrain": "Snow",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 24000,
+      "MinGuardValue": 900,
+      "MaxGuardValue": 5000
+    },
+    {
+      "Id": 4,
+      "Name": "Orange Sanctuary",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 3,
+      "AnchorX": 0.78,
+      "AnchorY": 0.44,
+      "Weight": 1,
+      "Terrain": "Dirt",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 24000,
+      "MinGuardValue": 900,
+      "MaxGuardValue": 5000
+    },
+    {
+      "Id": 5,
+      "Name": "Central Portal Arena",
+      "Type": "Treasure",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.5,
+      "AnchorY": 0.5,
+      "Weight": 1.25,
+      "Terrain": "SandDesert",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 3,
+      "GoldMines": 2,
+      "TreasureBudget": 70000,
+      "MinGuardValue": 7500,
+      "MaxGuardValue": 25000
+    }
+  ],
+  "Connections": [
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 5,
+      "GuardValue": 11000,
+      "HasRoad": false,
+      "IsPortal": true
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 5,
+      "GuardValue": 11000,
+      "HasRoad": false,
+      "IsPortal": true
+    },
+    {
+      "FromZoneId": 3,
+      "ToZoneId": 5,
+      "GuardValue": 11000,
+      "HasRoad": false,
+      "IsPortal": true
+    },
+    {
+      "FromZoneId": 4,
+      "ToZoneId": 5,
+      "GuardValue": 11000,
+      "HasRoad": false,
+      "IsPortal": true
+    }
+  ]
+}

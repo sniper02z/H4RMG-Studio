@@ -1,0 +1,79 @@
+{
+  "Name": "H4 Blitz Duel 1v1 (Small)",
+  "Description": "Compact 1v1 map with two starting zones and a contested treasure center.",
+  "MapSize": "Small",
+  "Geography": "InlandLakes",
+  "EnablePortals": true,
+  "AntiStealGuards": false,
+  "HasUnderground": false,
+  "PlayerCount": 2,
+  "Zones": [
+    {
+      "Id": 1,
+      "Name": "Red Start",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 0,
+      "AnchorX": 0.36,
+      "AnchorY": 0.28,
+      "Weight": 1,
+      "Terrain": "GrassLush",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 1,
+      "GoldMines": 0,
+      "TreasureBudget": 12000,
+      "MinGuardValue": 600,
+      "MaxGuardValue": 3000
+    },
+    {
+      "Id": 2,
+      "Name": "Blue Start",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 1,
+      "AnchorX": 0.64,
+      "AnchorY": 0.72,
+      "Weight": 1,
+      "Terrain": "GrassDry",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 1,
+      "GoldMines": 0,
+      "TreasureBudget": 12000,
+      "MinGuardValue": 600,
+      "MaxGuardValue": 3000
+    },
+    {
+      "Id": 3,
+      "Name": "Center",
+      "Type": "Treasure",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.5,
+      "AnchorY": 0.5,
+      "Weight": 0.9,
+      "Terrain": "SandDesert",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 1,
+      "GoldMines": 1,
+      "TreasureBudget": 24000,
+      "MinGuardValue": 4000,
+      "MaxGuardValue": 12000
+    }
+  ],
+  "Connections": [
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 3,
+      "GuardValue": 6000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 3,
+      "GuardValue": 6000,
+      "HasRoad": true,
+      "IsPortal": false
+    }
+  ]
+}

@@ -1,0 +1,1017 @@
+﻿Important note:
+.h4c files use little endian byte ordering.
+
+
+Example: the int 02 00 00 00 is the number 2.
+
+
+.h4c Format:
+.h4c files start with a campaign header, followed by a .gz file for each map in the campaign. If the .h4c is a campaign, there will be some campaign header info. In order to get to each individual map, you’ll need to search for the magic .gz prefix (1f 8b 08), and separate them (or parse the campaign header as described below). Then, you can ungzip the maps to get to the data. 7zip can also unzip h4c files if you just want to look at the inner map data.
+
+
+Campaign header format:
+The .h4c file starts out with the text H4CAMPAIGN, followed by an int with hex value 16. Next is a byte indicating if the map is a campaign with properties or single scenario (00 single scenario, 01 campaign). If 00, the next bytes will be the magic .gz prefix (1f 8b 08). If 01, next is an unknown short, followed by a short indicating the length of the campaign name text, followed by the text. After is a short indicating the length of the campaign description text, followed by the text (if there is any). Next is a byte indicating if heroes are carried into this campaign from other campaigns (00 no, 01 yes). If 01, the next short will indicate how many campaigns have heroes carried into this campaign (there will be at least one). For each campaign, the next short will indicate the length of the campaign name text, followed by the text. After is a byte indicating if heroes are carried out of this campaign (00 no, 01 yes). Next is an unknown short (01 00) followed by a byte indicating if the player can select his position for the campaign (00 no, 01 yes). If 01, the next short indicates the length of the text to be displayed to the user and is followed by the text (if there is any). Next is a byte indicating the maximum number of human positions, followed by a byte indicating if the 1st player can be human (00 no, 01 yes). If 01, next is an int for the hero portrait selection, followed by a byte indicating if there are custom help settings (00 no, 01 yes). If there are custom help settings, the next short indicates the length of the help balloon text, followed by the text (if there is any). After is a short indicating the length of the right click text, followed by the text (if there is any). There is an entry for each player.
+
+
+At the end of the campaign header is a short indicating the number of maps in the campaign, followed by an int for the size in bytes of each map.
+
+
+Map Format:
+Each map begins with 1d 00 02 00. The next short contains the map's size.
+
+
+S = 4c 00 = 76 rows/cols
+M = 98 00 = 152 rows/cols
+L = e4 00 = 228 rows/cols
+XL = 30 01 = 304 rows/cols
+  
+
+After the size, is a byte indicating how many levels are in the map (01 only surface, 02 surface and underground). After that are 4 bytes that I don't yet understand. I should check to see if the number of levels has an effect on these 4 bytes.
+  
+
+Player colors for player block
+Red - 00
+Blue - 01
+Green - 02
+Orange - 03
+Purple - 04
+Teal - 05
+
+
+Alignments
+Life   - 01
+Order  - 02
+Death  - 04
+Chaos  - 08
+Nature - 10
+Might  - 20
+
+
+Starting at the 12th byte is a byte indicating the number of player colors on the map. 
+  
+The following byte indicates the player color (as outlined above), with the second byte indicating if the player color can be human (00 for no, 01 for yes).
+  
+
+ After is a byte indicating if the "Custom alignments" check box is checked (00 for no, 01 for yes), followed by an unknown byte (which appears to always be 00).
+  
+ Next is a byte indicating the selected custom alignments, which is a binary addition of the values for alignments above.
+  
+
+After that is  a short indicating the size of the map's name, followed by the map's name. 
+  
+
+  
+
+After is a byte indicating the difficulty setting of the map. 
+  
+After that, is a short indicating the size of the map description, followed by the map description (if there is one).
+  
+
+  
+
+Player colors for team block
+Red        - 01
+Blue   - 02
+Green  - 04
+Orange - 08
+Purple - 10
+Teal   - 20
+
+
+After the map description is 00 00, followed by a byte indicating the number of teams in the map. 
+  
+After is a byte for each team on the map, the value is a binary representing the colors on the team (in the order that each color was introduced to the map).
+  
+
+02 blue + 01 red = 03, 04 green + 08 orange = 0C (12)
+After the team block is followed by a byte indicating if there is an initial loss condition description (00 for no, 01 for yes). If 01, the next short indicates the size of the initial loss condition description, and is followed by the text for the loss condition description.
+  
+
+After the initial loss condition description, there is a byte indicating if there is an initial victory condition description (00 for no, 01 for yes). If 01, the next short indicates the size of the initial victory condition description, and is followed by the text for the victory condition description. The byte after the initial victory condition description is for the "Enable standard victory condition" check box (00 for unchecked, 01 for checked).
+  
+
+Next is a byte indicating if there is a prologue for the map (00 for no, 01 for yes). If 01, it will be followed by 00 00. Then, a short indicating the size of the prologue text, followed by the prologue text. Next, a short indicating the length of the picture name, followed by the name of the picture. Next, a short indicating the length of the audio track (if there is one).
+  
+
+After the prologue, is a byte indicating if there is an epilogue (00 for no, 01 for yes). If 01, it will be followed by 00 00. Then, a short indicating the size of the epilogue text, followed by the epilogue text. Next, a short indicating the length of the picture name, followed by the name of the picture. Next, a short indicating the length of the audio track (if there is one).
+  
+
+Next is a short indicating the length of the carryover description, if there is one. If non-zero, it will be followed by the carryover description text. After the carryover description is a single byte for the "intended for multiplayer" check box (00 if unchecked, 01 if checked).
+  
+
+Next, is a short indicating the number of timed events to follow. If non-zero, then the timed event(s) will follow. If 00 00, then the next short will indicate the number of triggered events to follow. If non-zero, the triggered event(s) will follow. If 00 00, then the next short will indicate the number of continuous events to follow. If non-zero, the continuous event(s) will follow. If 00 00, then the next short will indicate the number of placed events to follow. If non-zero, the placed event(s) will follow. If 00 00, then there are no more events.
+  
+
+Only run for current player codes
+Red        - 01
+Blue   - 02
+Green  - 04
+Orange - 08
+Purple - 10
+Teal   - 20
+Neutral - 40 (This shows up with the only run if owner is ______)
+
+
+
+
+How to read scripts:
+Each scripting command, as all other strings, are preceded by the number of characters in the name, followed by the command name.
+
+
+Sequence - “seq” followed by a short indicating the number of scripts in the sequence. For each sequence encountered, the number of commands should be increased by this short.
+Text - “text” followed by a short indicating the length of the text to follow, followed by the text (if there is any). After is a short indicating the number of sub actions (Placed events also have different sub actions, so I’ll have more code to add in the text script reading class). If there are sub actions, the next short indicates the length of the name of the sub action, and is followed by the name of the sub action. Following the name of the sub action depends on the type of sub action (give/take materials, increase/decrease stat, etc.).
+Conditional action - This script comes with two additional scripts (default of sequence), so the number of commands to read in should be increased by two.
+Ask question - This script also comes with two additional scripts (default of sequence), so the number of commands to read in should be increased by two.
+Combat - I believe combat also has two additional scripts for victorious and defeated (even though they apparently don’t work, but I might be able to fix them with the generator ;))
+
+
+Parsing combat slots: TODO: fill in later.
+
+
+Creature list with hex codes:
+01 - Air Elemental
+02 - Angel
+03 - Ballista
+04 - Bandit
+05 - Behemoth
+1a - Berserker
+06 - Black Dragon
+07 - Bone Dragon
+47 - Catapult
+08 - Centaur
+09 - Cerberus
+0a - Champion
+0b - Crossbowman
+0c - Crusader
+0d - Cyclops
+46 - Dark Champion
+0f - Devil
+10 - Dragon Golem
+11 - Dwarf
+12 - Earth Elemental
+13 - Efreet
+14 - Elf
+05 - Evil Eye
+44 - Evil Sorceress
+15 - Faerie Dragon
+16 - Fire Elemental
+48 - Frenzied Gnasher
+45 - Gargantuan
+17 - Gargoyle
+18 - Genie
+19 - Ghost
+43 - Goblin Knight
+1b - Gold Golem
+1c - Griffin
+1d - Halfling
+1e - Harpy
+1f - Hydra
+20 - Ice Demon
+21 - Imp
+22 - Leprechaun
+23 - Mage
+24 - Mantis
+25 - Medusa
+49 - Megadragon
+26 - Mermaid
+27 - Minotaur
+28 - Monk
+29 - Mummy
+2a - Naga
+2b - Nightmare
+2c - Nomad
+2d - Ogre Magi
+2e - Orc
+2f - Peasant
+30 - Phoenix
+31 - Pikeman
+32 - Pirate
+33 - Satyr
+34 - Sea Monster
+35 - Skeleton
+37 - Sprite
+36 - Squire
+38 - Thunderbird
+39 - Titan
+3a - Troglodyte
+3b - Troll
+3c - Unicorn
+3d - Vampire
+e - Venom Spawn
+42 - Waspwort
+3e - Water Elemental
+3f - White Tiger
+40 - Wolf
+41 - Zombie
+
+
+Conditionals, as well as set_num and set_bool, will be followed by logical operators (or things like Certain Hero is Dead), and then the values. I’ll need an H4ConditionalScript. In it, after reading the conditional “if” script in, initialize a numCommands variable to 1, then read in the next script and decrement numCommands. if it is a binary logical operator, increase numCommands by 2, if it is a “not” command, increase numCommands by 1. Continue reading in until numCommands is 0.
+
+
+All events start with the int 131072 except for placed events, which start with 131073.
+
+
+To keep events in the same order, I can also have an arraylist of strings which holds the names of each event as it's read in. Then, just traverse the list of keys in order, which will keep the events in the order they were read in (if it actually matters).
+
+
+Timed Events:
+First, get the short indicating the number of Timed events to follow.
+Timed events are preceded by 00 00 02 00, then the scripting commands. The commands are
+followed by 00 00, a short for the effects text, then the effects text. Next are 7 ints for
+gold, wood, ore, crystal, sulfur, mercury, and gems. After the effects is a short for the length
+of the event name, followed by the event name. Immediately after the event name is a short for
+the first day to run the event, followed by a short for the next day to run the event (00 is
+never run again). After is a byte for the "Only run for current player" check boxes, followed by
+a byte for the "human or computer" check boxes.
+
+
+Triggered Events:
+After finishing with Timed events, get the short indicating the number of Timed events to follow.
+The triggered event is preceded by 00 00 02 00, followed by the scripting commands. The
+commands are followed by 00 00, a short for the effects text, then the effects text (if there is
+any). Next are 7 ints for gold, wood, ore, crystal, sulfur, mercury, and gems. After is a short
+indicating the length of the event name, followed by the event name.
+
+
+Continuous Events:
+After finishing with triggered events, get the short indicating the number of Continuous events
+to follow. The Continuous event is preceded by 00 00 02 00, followed by the scripting commands.
+The commands are followed by 00 00, then a short for the length of the event name, followed by
+the event name.
+
+
+Placed events:
+After finishing with continuous events, get the short indicating the number of placed events
+to follow. The placed event is preceded by a 01 00 02 00, then the scripting commands. The
+commands for the event is followed by 00 00, a short for the effects text, then the effects
+text. After that are 7 ints for gold, wood, ore, crystal, sulfur, mercury, and gems. I'll need
+to print out the ints to see what they are when subtracting resources. After the effects is a
+byte for the "Only run for current player" check boxes, followed by a byte for the "human or
+computer" check boxes. Next is a short indicating the size of the event name, followed by the
+event name text.
+
+
+Oracle settings:
+The last event is followed by the custom oracle settings, which start with 00 00, and then a byte indicating if there are any custom values for the gold oracle (00 for no, 01 for yes). If 00, read in 2 more bytes, and then start over with the next oracle (red). If 01, the next short will indicate how many oracles are needed to see the entire puzzle. The next int (or it could be a short followed by 00 00) indicates the number of rewards. The next short indicates the length of the name of the award type, followed by the name of the award type (artifact or material). If the reward is an artifact, next is a short for the artifact code (keep in mind, artifacts also contain parchments 7c  and scrolls a6, followed by their code), followed by an int for the number of the item present. If the reward is a material, the next byte is for the material type (gold, wood, ore, etc.), followed by an int for the amount. Lastly, 00 00. All oracles are represented. It looks like the last oracle is followed by 00.
+
+
+The custom oracle info is followed by additional player info. The first byte indicates the player color, and is followed by a byte indicating whether the player has a maximum level or not (00 no, 01 yes). If 01, then the next short is the maximum level. Next a byte indicating the importance to the AI (00 normal, 01 high, 02 vital). There is an entry for each player in the map (we know how many players there are from the header info).
+
+
+After the additional player info is the custom artifact information. It starts with a byte indicating if there is any custom artifact info (00 no, 01 yes). If 01, it is followed by the int 00 00 f8 00. After that are 31 bytes of information about which artifacts are available for the map. (Get the codes for each artifact at some point)
+
+
+Next, is a byte indicating if there are custom heroes settings (00 no, 01 yes). If 01, then it is followed by 0x38, then 313 bytes with 00 or 01 for each hero. 00 if the hero is disabled, 01 if they are enabled.
+
+
+After is the skills block, starting with a byte indicating if there are custom skills or not (00 no, 01 yes). If yes, it is followed by a byte (00) and then 5 more bytes of data where each byte contains a binary addition indicating which skills are available.
+
+
+Hex values of the skills
+1st byte
+Tactics - 01
+Combat - 02
+Scouting - 04
+Nobility - 08
+Life Magic - 10
+Order Magic - 20
+Death Magic - 40
+Chaos Magic - 80
+
+
+2nd byte
+Nature Magic - 01
+Offense - 02
+Defense - 04
+Leadership - 08
+Combat - 10
+Archery - 20
+Magic Resistance - 40
+Pathfinding - 80
+
+
+3rd byte
+Seamanship - 01
+Stealth - 02
+Estates - 04
+Mining - 08
+Diplomacy - 10
+Healing - 20
+Spirituality - 40
+Resurrection - 80
+
+
+4th byte
+Enchantment - 01
+Wizardry - 02
+Charm - 04
+Occultism - 08
+Demonology - 10
+Necromancy - 20
+Conjuration - 40
+Pyromancy - 80
+
+
+5th byte
+Sorcery - 01
+Herbalism - 02
+Meditation - 04
+Summoning - 08
+
+
+The "Only run for current player" byte is a binary addition.
+Human or computer check boxes
+01 - human only selected
+02 - computer only selected
+03 - human and computer selected
+
+
+After the custom skills are the custom spells. 00 means there are no custom choices made, 01 means the custom selection check box is checked. If 01, it is followed by the short bc 00, then 34 bytes of data where each byte contains a binary addition indicating which spells are available. (Get the codes for each spell at some point)
+
+
+Next come the artifact carryover properties. These start with the int 00 00 f8 00, followed by 31 bytes of data, where each byte contains a binary addition indicating which artifacts are carried in from previous scenarios. After that is the int 00 00 f8 00, followed by 31 bytes of data, where each byte contains a binary addition indicating which artifacts are to be carried out of this scenario. (Get the codes for each artifact at some point)
+
+
+The AI properties come next, and are preceded with 00 00, followed by a short indicating the number of artifacts to follow. After is a short for the artifact code, followed by a byte for the priority (01 high, 02 vital). After the artifacts comes parchments, which are preceded by a 00 00, followed by a short indicating the number of parchments to follow. Then a short for the parchment code, followed by a byte indicating the priority. Next are the scrolls, which are preceded by a 00 00, then a short indicating the number of scrolls to follow. Next, a short for the scroll code and a byte for the priority.
+
+
+Adventure / landscape objects:
+After the AI properties come the adventure / landscape objects! The objects are in the order that they were placed on the map.
+
+
+For all objects:
+The first int indicates how many objects have been placed on the map (that means you can have up to Integer.MAX_VALUE objects). Each object starts out with an int for the row, followed by an int for the column. After this is an int for the level (00 00 00 00 aboveground, 01 00 00 00 below ground). It seems like this value should just be a byte, but so far the previous seems to always be true. The next byte seems to indicate if the object is an army (00 no, 01 yes).
+
+
+Army objects:
+If 01 it is followed by a short which seems to always be 09 00, and then a byte for the owning player color.  After, are the creature slots (starts with 00 00, then 00 for creature stack, or 01 for hero. See below for information to parse creature and hero slots). After is a byte indicating whether there are custom patrol settings (00 no, 01 yes). If 01, then the next byte indicates the patrol type (00 guard, 01 wander). If 00, the next byte is 05 (wonder if changing this to 00 would stop colored creatures from sometimes moving??). If 01, the next byte indicates the wandering radius. Next are the three standard events (encountered, defeated, victorious). After come the timed, triggerable, and continuous events, preceded by a short indicating how many of each follow. The last three bytes are for the ship alignment (on general tab), AI importance, and the “give starting troops” check box (on general tab), respectively.
+
+
+Ship alignment values:
+None -  ff (-1)
+Life - 0
+Order - 1
+Death - 2
+Chaos - 3
+Nature - 4
+Might - 5
+
+
+1) The slot contains a creature stack. The 00 indicating the slot contains a creature is followed by an unknown short. Next is a short containing the creature id code, followed by a short indicating how many of the creature are present. After is a short indicating the number of artifacts present, followed by the artifact code(s) (be careful to check for parchments and scrolls).
+
+
+2) The slot contains a hero. The 01 indicating this is a hero slot is followed by an unknown short (0a). Next is a short indicating a custom hero portrait selection (ff ff for random selection), then a byte indicating the main hero class (ff for random). After is a byte indicating if the hero is male or female (00 female, 01 male, ff random), followed by a byte indicating the hero’s starting experience level. After are four bytes for the hero bonuses (attack, defense, speed, and spell points, respectively), followed by a short indicating the length of the custom name which is followed by the custom name text (if there is any). Next is a short indicating the length of the custom bio text, followed by the text (if there is any). Next is a byte indicating if there are custom skill selections (00 no, 01 yes). If 01, 36 bytes of data follow, where each byte represents a skill or subskill, and the byte value represents the mastery level (see below for byte locations). After skills is a block for spells, starting with a byte of 02, then followed by 24 bytes of data, where each byte is a binary addition indicating which spells the hero knows. Next are the artifact slots on the hero in the following order: ranged weapon, feet, head, left ring, misc 1, misc 2, misc 3, misc 4, neck, right ring, left hand, shoulders, torso, weapon (00 no artifact in the slot, 01 there is an artifact). If 01, it is followed by a short with the artifact code (make sure to check for scrolls and parchments in the left hand). Next is a short indicating how many artifacts are in the hero’s backpack. If > 0, artifact codes will follow (don’t forget to check for parchments and scrolls). Finally, we arrive at the standard events (encountered, defeated, victorious), followed by timed, triggerable, and continuous events. Lastly, a byte indicating the AI importance (00 normal, 01 high, 02 vital).
+
+
+Main Class codes (decimal):
+00 - Knight
+01 - Priest
+02 - Lord
+03 - Mage
+04 - Death Knight
+05 - Necromancer
+06 - Thief
+07 - Sorcerer
+08 - Archer
+09 - Druid
+10 - Barbarian
+
+
+Portrait codes (decimal):
+Knight, male
+100 - Archimemnon
+104 - Christian
+106 - Dallas
+107 - Dalt
+118 - Marcius
+126 - Laine
+127 - Orrin
+128 - Oyssin
+131 - Rex Mundi
+135 - Mullich
+141 - Valoryn
+145 - Zambu
+277 - Lysander
+279 - Sir Kentaine
+280 - Worton
+289 - Mardigo
+290 - Nathaniel
+
+
+Knight, female
+99 - Araja
+109 - Frini
+110 - Gail
+113 - Julia
+121 - Mierna
+125 - Olwa
+134 - Sigrid
+136 - Sorsha
+137 - Tamara
+138 - Thera
+139 - Tyris
+142 - Verdish
+291 - Equila
+
+
+Priest, male
+101 - Bakrus
+102 - Bloomberg
+111 - Ingham
+112 - Jerwall
+114 - Karth
+116 - Lemmar
+120 - Michael
+124 - Nevon
+129 - Pirvian
+130 - Proetho
+132 - Rion
+143 - Virgil
+
+
+Priest, female
+98 - Adelaide
+103 - Caitlin
+105 - Corita
+108 - Dorine
+115 - Kathleen
+117 - Leslie
+119 - Maureen
+122 - Mirlanda
+123 - Nanette
+133 - Sanya
+140 - Vallia
+144 - Winifred
+278 - Desette
+292 - Isabeau
+305 - Alita
+
+
+Lord, male
+221 - Alem
+230 - Davius
+231 - Fafner
+234 - Grum
+240 - Jubal
+243 - Merrox
+247 - Nobblenot
+248 - Oaryn
+251 - Piquedram
+260 - Teddor
+263 - Ufretin
+265 - Verno
+274 - Tharj
+295 - Paulus
+
+
+Lord, female
+218 - Annavanta
+223 - Aycora
+228 - Danika
+232 - Fynelda
+237 - Hally
+238 - Hedegraus
+239 - Iona
+246 - Neela
+250 - Petula
+255 - Rissa
+256 - Segwen
+257 - Sharah
+
+
+Mage, male
+219 - Aenain
+222 - Astral
+224 - Brendemar
+233 - Grindan
+236 - Gurvilin
+241 - Malcom
+245 - Mudgeon
+249 - Olivaster
+252 - Qubar
+253 - Raven
+258 - Solymr
+261 - Theodorus
+273 - Gavin Magnus
+276 - Pherlon
+294 - Sylas Zanj
+302 - Bohb
+311 - Mysterio the Magnificent
+
+
+Mage, female
+220 - Aine
+225 - Brissa
+226 - Calyphona
+227 - Cyra
+229 - Daremyth
+235 - Grunkie
+242 - Melody
+244 - Minasli
+254 - Redwara
+259 - Suzieque
+262 - Tina
+264 - Urnaka
+272 - Emilia
+275 - Genevieve Seymour
+
+
+Death Knight, male
+48 - Aglion
+51 - Arkenvoss
+54 - Calh
+63 - Gargareen
+64 - Grok
+65 - Harkenraz
+69 - Jarvis
+75 - Malustar
+78 - Moander
+80 - Panur
+87 - Straker
+93 - Xerxon
+282 - Suraze
+298 - Varduum
+
+
+Death Knight, female
+56 - Charna
+58 - Docata
+62 - Fiona
+73 - Luna
+74 - Yott
+79 - Oddrema
+83 - Reeva
+86 - Shriek
+88 - Tamika
+91 - Vilexica
+92 - Winsela
+95 - Rahjuu
+
+
+Necromancer, male
+50 - Archilus
+53 - Ayden
+59 - Draezerak
+60 - Endan
+66 - Hastner
+67 - Hexx
+71 - Kurtos
+77 - Mezizto
+81 - Paskovich
+82 - Rab
+84 - Sandro
+85 - Sark
+283 - Gauldoth Half-Dead
+284 - Kalibarr
+297 - Norticus
+308 - Baron Von Tarkin
+
+
+Necromancer, female
+49 - Aislinn
+52 - Ash
+55 - Castrata
+57 - Damala
+61 - Felina
+68 - Hsine
+70 - Jessika
+72 - Lamentia
+76 - Masqua
+89 - Thessa
+90 - Vidomina
+94 - Yxia
+296 - Baenefa
+
+
+Thief, male
+01 - Ajit
+06 - Calistar
+08 - Dace
+12 - Flaym
+14 - Gruezak
+15 - Gundross
+16 - Hafir
+23 - Kardd
+28 - Madmarik
+32 - Nazibar
+39 - Rufus
+43 - Runagark
+268 - Pete Girly
+285 - Captain Swift
+
+
+Thief, female
+00 - Aidan
+04 - Andria
+11 - Flaren
+13 - Gretchin
+18 - Hoogula
+21 - Jael
+25 - Kineta
+26 - Lorelei
+35 - Octavia
+41 - Sizz
+42 - Tacitia
+44 - Valynne
+266 - Tawni Balfour
+300 - Erica Fade
+
+
+Sorcerer, male
+02 - Ajwar
+07 - Charzir
+09 - Darkstorm
+10 - Uvodd
+19 - Iboz
+22 - Jeddite
+24 - Kaspar
+27 - Maddox
+29 - Mastero
+34 - Norzok
+38 - Ritzil
+45 - Xyron
+299 - Scorage
+304 - Kozuss
+307 - Spazz Maticus
+
+
+Sorcerer, female
+03 - Aathea
+05 - Atella
+17 - Helice
+20 - Isa
+30 - Mayweda
+31 - Mered
+33 - Nefafareen
+36 - Pythia
+37 - Raona
+40 - Sephinroth
+46 - Yorpix
+47 - Yoru
+267 - Cyrca
+
+
+Archer, male
+172 - Anium
+175 - Blackdog
+178 - Callis
+184 - Erensar
+186 - Fahtrim
+188 - Gillion
+191 - Ignatius
+194 - Ivor
+198 - Kyrre
+204 - Merlith
+209 - Ryland
+213 - Theritos
+270 - Gramin
+271 - Lord Harke
+310 - Erutan Revol
+
+
+Archer, female
+174 - Avanine
+183 - Enathrae
+190 - Gwedmyr
+192 - Ilia
+195 - Jenova
+197 - Kamiana
+200 - Lindette
+203 - Mephala
+205 - Neska
+207 - Pyral
+212 - Shyn
+215 - Trinni
+286 - Snowjay
+301 - Shaera
+
+
+Druid, male
+170 - Aeris
+176 - Braebar
+177 - Brook
+179 - Coronius
+180 - Derden
+182 - Elleshar
+185 - Farnivon
+189 - Gue
+193 - Iscandel
+196 - Kaliki
+201 - Lowell
+217 - Yesterfox
+269 - Elwin
+293 - Gathran
+
+
+Druid, female
+208 - Regina
+171 - Aleta
+173 - Arebell
+181 - Eleece
+187 - Gem
+199 - Labetha
+202 - Melodia
+206 - Oris
+210 - Saleena
+211 - Sannah
+214 - Tonwen
+216 - Vianne
+303 - Agraynel
+
+
+Barbarian, male
+147 - Bofmog
+148 - Bron
+150 - Crag Hack
+151 - Dogwoggle
+153 - Hagnar
+155 - Khorrun
+156 - Krellion
+158 - Wolfric
+163 - Tazar
+165 - Trome
+167 - Wegg
+168 - Yog
+281 - Waerjak
+288 - Ferret
+306 - Dogwoggle
+309 - Mongo
+
+
+Barbarian, female
+146 - Abegga
+149 - Colwa
+152 - Drenka
+154 - Jadne
+157 - Lanya
+159 - Nef
+160 - Oroon
+161 - Ranella
+162 - Shiva
+164 - Toadeater
+166 - Vix
+169 - Yutena
+287 - Kel
+
+
+Byte locations are as follows (Byte number - skill):
+1 - Tactics
+2 - Combat
+3 - Scouting
+4 - Nobility
+5 - Life Magic
+6 - Order Magic
+7 - Death Magic
+8 - Chaos Magic
+9 - Nature Magic
+10 - Offense
+11 - Defense
+12 - Leadership
+13 - Melee
+14 - Archery
+15 - Magic Resistance
+16 - Pathfinding
+17 - Seamanship
+18 - Stealth
+19 - Estates
+20 - Mining
+21 - Diplomacy
+22 - Healing
+23 - Spirituality
+24 - Resurrection
+25 - Enchantment
+26 - Wizardry
+27 - Charm
+28 - Occultism
+29 - Demonology
+30 - Necromancy
+31 - Conjuration
+32 - Pyromancy
+33 - Sorcery
+34 - Herbalism
+35 - Meditation
+36 - Summoning
+
+
+Non-army objects (00) or named objects:
+The 00 is followed by a short indicating the length of the text name of the object, followed by the text name. After the text name of the object, are two unknown shorts, followed by a third short indicating the length of the type text, followed by the type text. After is another unknown short, followed by a short indicating the length of the specific type text, followed by the text.
+
+
+Aligned objects:
+After the type text is an unknown short, followed by a short indicating the length of the directional text (or 4th text field), which is followed by the text and an unknown int.
+
+
+1) Decoration objects (aligned object):
+Decoration objects are all of aligned object format.
+
+
+2) Aligned towns (same beginning as named object):
+After is an unknown short, followed by a short indicating the length of the orientation text, followed by the orientation text. After is an unknown short followed by a byte (02) which indicates the start of the “spells that must appear” block, followed by 24 more bytes where each byte is a binary addition indicating the spells. After, another byte (02) indicates the start of the “Spells that may appear” block, which is followed by 24 bytes where each byte is a binary addition indicating the spells. Next is an unknown short, and then a byte indicating the color of the owner. Next is a short indicating the length of the custom name, followed by the custom name text (if there is any). After the custom town name is a byte indicating if there is a custom garrison (00 no, 01 yes), followed by 00 00, and then the same byte orders as the slots in the combat script. After that is a byte indicating if custom buildings is selected (00 no, 01 yes), followed by 11 bytes of data where each byte is a binary addition indicating the selected and banned buildings. After is an unknown byte. Next come the 4 standard events, followed by timed, triggerable, and continuous events. The timed events are in the same format as map timed events, but triggerable and continuous events are slightly different, both terminating with a byte for “run if owner is” and “human or AI”. The last event is followed by a byte indicating if custom skills are available (for towns which have structures with skills available), followed by 12 bytes where each byte is a binary addition indicating the available skills. Then is a byte for the AI importance (00 normal, 01 high, 02 vital).
+
+
+3) Random towns (same beginning as named objects):
+After comes two unknown ints, followed by a short indicating the length of the selector text, followed by the text. If the text is “player”, it is followed by a byte indicating the color of the player selector. If “none” then there is no following byte. Next is an unknown short, followed by a byte indicating the color of the owner. After is a short indicating the length of the custom name text, followed by the custom name (if there is one). Next is a byte indicating if there is a custom garrison (00 no, 01 yes). If 01, it will be followed by the garrison contents. After that is a byte indicating if custom buildings is selected (00 no, 01 yes), followed by 11 bytes of data where each byte is a binary addition indicating the selected and banned buildings. After is an unknown byte. Next come the 4 standard events, followed by timed, triggerable, and continuous events. The timed events are in the same format as map timed events, but triggerable and continuous events are slightly different, both terminating with a byte for “run if owner is” and “human or AI”. The last event is followed by a byte indicating if custom skills are available (for towns which have structures with skills available), followed by 12 bytes where each byte is a binary addition indicating the available skills. Then is a byte for the AI importance (00 normal, 01 high, 02 vital).
+
+
+3) Obelisks and markers (aligned objects):
+Obelisks follow the aligned object format. Markers start with the aligned format and follow it with a single short indicating the marker radius.
+
+
+4) Border gates and guards (aligned objects):
+These follow the aligned format.
+
+
+5) Toll gates (same beginning as aligned objects):
+Next is a short indicating the length of the site name text, followed by the text (if there is any). After is a short for the length of the quest log text, followed by the text (if there is any). Next is a short for the length of the proposal text, followed by the text (if there is any). Then is a short for the length of the progress text, followed by the text (if there is any). After is a short (02 00) indicating the start of the triggered script, followed by the triggered scripts. Then is a short (02 00) indicating the start of the requirement scripts, followed by the requirement scripts.
+
+
+6) Quest guards (same beginning as toll gates):
+Next is a short for the length of the completion text, followed by the text (if there is any). After is a short (02 00) indicating the start of the completion scripts, followed by the completion scripts.
+
+
+7) Quest huts (same beginning as Quest guards):
+The completion script is followed by a short indicating the length of the empty message text, followed by the text (if there is any).
+
+
+* Wagon quest hut: After the text name of the object, are two unknown shorts, followed by a third short indicating the length of the type text, followed by the type text. For wagon quest huts, this will be “nothing”, followed by 10 bytes of 00.
+
+
+8) Resource veins (aligned objects):
+These follow the same format as aligned objects.
+
+
+9) Non-abandoned Mines (same beginning as aligned objects):
+Next is a byte indicating the owner of the mine. If the owner is not neutral (06), then there will be an additional byte present indicating if the player can remove creatures from the garrison. Next is an int indicating the start of the standard events (00 00 02 00 like normal), followed by the standard events. Then is a short for the number of continuous events, followed by continuous events, a short for the number of triggerable events, followed by the triggerable events, and a short for the number of timed events, followed by the timed events (for some reason the event type order is different here..). After is a byte indicating if there is a custom garrison (00 no, 01 yes). If 01, then it is followed by the contents of the garrison.
+
+
+10) Abandoned mines (same beginning as aligned objects):
+Next comes an int indicating the start of the standard events (00 00 02 00 like normal), followed by the standard events. Then is a short for the number of continuous events, followed by the continuous events, a short for the number of timed events, followed by timed events, and a short for the number of triggerable events, followed by the triggerable events (different as with regular mines). After is a byte indicating if there is a custom garrison (00 no, 01 yes). If 01, then it is followed by the contents of the garrison.
+
+
+11) Weekly resource objects (same beginning as aligned objects):
+Next is an unknown int, followed by an unknown short, followed by a byte indicating the owner. After is a short indicating the number of triggerable events. If > 0, it will be followed by the indicated number of triggerable events.
+
+
+12) Dwellings (Same format as Weekly resource objects):
+Dwellings are the same format as the weekly resource objects.
+
+
+Exception: random dwelling. Same beginning as dwellings. After the triggerable events is an unknown short, followed by a short for the length of the linkage text, which is followed by the text (none, player, or town). If “none”, then the object is complete. If “player” the next byte indicates the player color. If “town” the next short indicates the length of the town name text, followed by the text.
+
+
+13) Power ups, Scholars, Morale-luck boosters (same beginning as aligned objects):
+Exceptions: Random scholar and random morale-luck booster.
+
+
+For scholar - after aligned format - 2 bytes where each byte is a binary addition indicating the allowable altar types. Next is an unknown short (00 00) followed by a short for the length of the linkage type (none, town, player), followed by the linkage type text. If “none” the object is completed. If “player” the next byte indicates the player color. If “town” the next short indicates the length of the town name text, and is followed by the text.
+
+
+For morale-luck - after aligned format - Next is an unknown short (00 00) followed by a short for the length of the linkage type (none, town, player), followed by the linkage type text. If “none” the object is completed. If “player” the next byte indicates the player color. If “town” the next short indicates the length of the town name text, and is followed by the text.
+
+
+14) Skill enhancers (Same beginning as aligned objects):
+After is an unknown byte, followed by 11 bytes of skill data.
+
+
+15) Movement modifiers (Same format as aligned):
+Exceptions - Lighthouse, gateway, teleporter.
+
+
+For lighthouses, follow the same format as weekly mine objects (above)
+
+
+Gateways and teleporters start with the same format as aligned objects, followed by a short indicating the length of a custom name, followed by the name (if there is one).
+
+
+16) Magic shrines (same beginning as aligned objects):
+Next is a byte (02) indicating the start of the spell block, followed by 24 bytes of spell data (where each byte is probably a binary addition indicating which spells are available).
+
+
+Random shrines start out the same, but after the spell block is an unknown short, followed by a short indicating the length of the linkage text, which is followed by the linkage text (none, player, town). If “none” the object is complete. If “player” the next byte indicates the linked player. If “town” the next short indicates the length of the linked town name, followed by the town name.
+
+
+17) Treasures (aligned objects):
+Exception - pandora’s box. After the aligned object format is a short indicating the length of the placed event name, followed by the placed event name (if there is one).
+
+
+18) Water objects (aligned objects):
+Exceptions - ocean bottle (same format as pandora’s box).
+
+
+19) Miscellaneous (aligned objects):
+Exceptions - Shipyard (weekly mine object format), signpost (pandora’s box format), editor bomb (pandora’s box format), editor event trigger (pandora’s box format), garrison (same format as regular mines), carryover heroes, prisons.
+
+
+Prisons start out the same as aligned objects, and are followed by the hero properties (see the section above under “Army objects” and look at #2 for a hero in the combat slot).
+
+
+Carryover heroes start the same as aligned objects, followed by a byte indicating the owner. Next is a short indicating the length of the name of the carryover hero, followed by the name (if there is one). After the name is a byte indicating if there are custom patrol settings (00 no, 01 yes). If 01, the next byte indicates if the hero is on guard or wander (00 guard, 01 wander), and is followed by a byte indicating the wandering radius. Next come the standard events, followed by a short indicating the number of timed events, followed by the timed events (if there are any), a short indicating the number of triggerable events, followed by the triggerable events (if there are any) and a short indicating the number of continuous events, followed by the continuous events (if there are any).
+
+
+21) Gathering storm objects - Mage guilds (same beginning as Magic Shrines):
+Next is a byte indicating the start of spells that must appear, followed by 24 bytes of data where each byte is a binary addition indicating which spells must appear.
+
+
+For random mage guilds, check get the linkage properties as is done with the other random object types.
+
+
+22) Random creatures (aligned object):
+Next is a byte indicating if there are custom patrol settings (00 no, 01 yes). If 01, the next byte indicates guard (00) or wander (01), and is followed by a byte indicating the wander distance (05 for guard). After come the standard events, followed by a short for timed events and timed events (if there are any), a short for triggerable events and triggerable events (if there are any), and a short for continuous events and continuous events (if there are any). Next is the linkage info, followed by an int for the minimum strength, and an int for the maximum strength.
+
+
+Terrain:
+After the objects are the terrain codes for above and below ground, respectively,
+starting with row 1, column size / 2. The order proceeds along the column in increasing
+order until the end of the column, then moves to the next row and continues.
+
+
+Example on a small map: row 1, col 38; row 1, col 39; row 2, col 37; row 2, col 38; etc.
+
+
+The first two bytes in a terrain data block are for the terrain code for a particular grid square. The next byte indicates the road type (see below for codes) if there is one. The next short indicates if there is any cave or stone on the tile (see below for codes). So far, the next two shorts, or int, don’t change (00 00 08 00). The next byte indicates the number of different terrains intersecting this grid square. Each different terrain intersection starts with with a short indicating the intersecting terrain code, followed by an unknown short and an unknown byte. The next byte indicates the number of terrain and road intersections for the grid square, if there are any. Each intersection starts with a byte for road code (greatest first), followed by an unknown short and unknown byte.
+
+
+Terrain boundary codes:
+If a second terrain is completely covering the bottom right part of the grid square, the unknown short seems to be 43 (hex), and the unknown byte is 00 - 03.
+If a second terrain is completely covering the bottom left part of the grid square, the unknown short seems to be 1f (hex) and the unknown byte is 01 - 04
+If a second terrain is completely covering the top left part of the grid square, the unknown short seems to be 15 (hex), and the unknown byte is 02 - 04.
+If a second terrain is completely covering the top right part of the grid square, the unknown short seems to be 26 (hex), and the unknown byte is 00 - 03
+
+
+To read in the terrain data, follow the above instructions for the number of grid squares in a map. To calculate the number of grid squares in a map: (number of rows + 2) * (number of rows / 2)
+If there is a below ground level, you do it a second time.
+
+
+Terrain codes:
+00 00 - water, shallow
+00 01 - water, deep
+01 01 - grass lush
+01 00 - grass dry
+02 00 - rough rocky
+02 01 - rough sun-baked
+03 00 - swamp, deep
+03 01 - swamp, shallow
+04 00 - volcanic, hot
+04 01 - volcanic cool
+05 00 - snow
+05 01 - ice
+06 00 - sand, beach
+06 01 - sand, desert
+07 00 - dirt
+07 01 - dirt, mossy
+08 00 - subterranean, dirt
+08 01 - subterranean, rock
+09 00 - water river
+0a 00 - lava river
+0b 00 - ice river
+0c 00 - magic plains
+0d 00 - field of life
+0e 00 - enchanted stone
+0f 00 - cursed ground
+10 00 - scorched earth
+11 00 - magic garden
+12 00 - field of glory
+## ## 00 10 00 - void  terrain
+
+
+Road codes:
+00 - none
+01 - stone
+02 - dirt
+03 - cobble
+
+
+Cave / stone codes:
+00 00 - none
+01 00 - cave, no edge
+01 01 - cave, edge
+02 00 - stone, no edge
+02 01 - stone, edge
+
+
+  (01 01)          [00]            (02 00)          00 00 08 00 00 00
+(lush grass) [no road] (stone, no edge)
+
+
+After the terrain codes is the elevation information for above and below ground,
+Respectively. The number of elevation bytes in each map is fixed, which means there are a fixed number of bytes for each grid intersection. There appear to be three bytes for each elevation node, with the second byte representing the height of the node itself. The first and third bytes.
+
+
+Number of elevation bytes (double if there is an underground):
+Small - 3117
+Medium - 12009
+Large - 26677
+XL - 47121
+
+
+2995
+
+
+Misc notes:
+Can fix the carriage return in ask scripts. Simply remove the 0d before the 0a.
+(May just be able to remove any 0d instances)
+
+
+In text events
+2e is a "." (period)
+0a is a carriage return

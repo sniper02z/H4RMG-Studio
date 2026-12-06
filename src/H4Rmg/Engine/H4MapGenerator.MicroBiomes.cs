@@ -1,0 +1,513 @@
+using H4Core.Data;
+using H4Core.Maps;
+using H4Rmg.Catalog;
+using H4Rmg.Templates;
+
+namespace H4Rmg.Engine;
+
+public sealed partial class H4MapGenerator
+{
+    private void StampMicroBiome(
+        H4Map map, H4TerrainLayer layer, H4GridGeometry geom,
+        bool[,] occupied, bool[,] blocked, bool[,] roadMask,
+        H4MicroBiomeSpec spec, int cx, int cy, int r, int? borderGateColor,
+        bool antiSteal, double guardMult, int minArtTier, int maxArtTier,
+        HashSet<int>? allowedArtifacts, HashSet<string>? enabledBuildings, bool isEquilibris,
+        Random rng, ref int guardsPlaced)
+    {
+        int size = geom.Size;
+        double phase = rng.NextDouble() * 6.28;
+        double rot = rng.NextDouble() * Math.PI;
+        double cosR = Math.Cos(rot), sinR = Math.Sin(rot);
+        // Pick an entrance sector facing OPEN ground (away from adjacent chained mini-biome walls!)
+        int entryAngleSector = rng.Next(4); // 0=S, 1=E, 2=N, 3=W
+        var openSectors = new List<int>(4);
+        (int Dx, int Dy)[] sectorDirs = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+        for (int s = 0; s < 4; s++)
+        {
+            int ex = cx + sectorDirs[s].Dx * (r + 2);
+            int ey = cy + sectorDirs[s].Dy * (r + 2);
+            if (geom.IsInsideWithMargin(ex, ey, 5) && !blocked[ex, ey] && !occupied[ex, ey] &&
+                geom.GetTile(layer, ex, ey).Terrain is not (H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver))
+                openSectors.Add(s);
+        }
+        if (openSectors.Count > 0)
+            entryAngleSector = openSectors[rng.Next(openSectors.Count)];
+
+        // Pick 1 of 5 distinct procedural shapes so mini-biomes NEVER look like identical circles!
+        // 0 = Rotated Oval Valley, 1 = Fortified Bastion Courtyard, 2 = Multi-Lobe Clover Glade,
+        // 3 = Crescent/Asymmetric Cove, 4 = Organic Irregular Valley / Forest Maze
+        int shapeKind = spec.Style == MicroBiomeStyle.ForestMaze ? 4
+            : (spec.Category is "Arcane" or "Market" or "Vault" or "War") ? (rng.NextDouble() < 0.6 ? 1 : 0)
+            : rng.Next(5);
+        int scanR = (int)Math.Ceiling(r * 1.45);
+
+        double ShapeNormDist(int dx, int dy)
+        {
+            double rx = dx * cosR - dy * sinR;
+            double ry = dx * sinR + dy * cosR;
+            double ang = Math.Atan2(dy, dx);
+            return shapeKind switch
+            {
+                0 => Math.Sqrt((rx / (r * 1.38)) * (rx / (r * 1.38)) + (ry / (r * 0.74)) * (ry / (r * 0.74))),
+                1 => (Math.Abs(rx) + Math.Abs(ry)) / (r * 1.32) * 0.65 + Math.Max(Math.Abs(rx), Math.Abs(ry)) / (r * 0.96) * 0.35,
+                2 => Math.Sqrt(dx * dx + dy * dy) / (r * (0.94 + 0.24 * Math.Sin(ang * 3.0 + phase) + 0.10 * Math.Cos(ang * 2.0 - phase))),
+                3 => Math.Sqrt((rx / (r * 1.25)) * (rx / (r * 1.25)) + ((ry + r * 0.18 * Math.Sin(rx * 0.22)) / (r * 0.82)) * ((ry + r * 0.18 * Math.Sin(rx * 0.22)) / (r * 0.82))),
+                _ => Math.Sqrt(dx * dx + dy * dy) / (r * (0.96 + 0.16 * Math.Sin(ang * 3.0 + phase) + 0.12 * Math.Cos(ang * 5.0 + phase * 0.7)))
+            };
+        }
+
+        // 1. Paint distinct signature terrain inside the shaped clearing (UNLESS KeepHostTerrain is set — blends seamlessly!)
+        if (!spec.KeepHostTerrain)
+        {
+            for (int dy = -scanR; dy <= scanR; dy++)
+            for (int dx = -scanR; dx <= scanR; dx++)
+            {
+                int x = cx + dx, y = cy + dy;
+                if (!geom.IsInsideWithMargin(x, y, 4) || roadMask[x, y]) continue;
+                var tile = geom.GetTile(layer, x, y);
+                if (tile.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
+
+                if (ShapeNormDist(dx, dy) <= 1.0)
+                    tile.Terrain = spec.GroundBrush;
+            }
+        }
+
+        // 2. Open Scenic / Dense Passable Woods vs Stone Fortress Walls vs Walled Treasure Vaults:
+        bool isOpenScenic = spec.Style is MicroBiomeStyle.DensePassableWoods or MicroBiomeStyle.OpenScenic;
+        if (isOpenScenic && spec.BorderDecor == BiomeDecorKind.Walls)
+        {
+            // Clean rectangular Wooden Fence Pasture (Walls.Fence.Top/Right/Left/Bottom + NE/SW/SE/NW)!
+            int halfW = Math.Clamp(r - 1, 3, 5);
+            int halfH = Math.Clamp(r - 1, 3, 5);
+            H4ObjectCatalog.BuildWoodenFencePen(
+                map, layer, geom, occupied, blocked, roadMask,
+                cx - halfW, cy - halfH, cx + halfW, cy + halfH, openSide: entryAngleSector);
+            // Sprinkle a few thematic accents (animals/flowers) inside the pasture
+            for (int dy = -halfH + 1; dy <= halfH - 1; dy++)
+            for (int dx = -halfW + 1; dx <= halfW - 1; dx++)
+            {
+                int x = cx + dx, y = cy + dy;
+                if (!geom.IsInsideWithMargin(x, y, 5) || occupied[x, y] || blocked[x, y] || roadMask[x, y]) continue;
+                if (rng.NextDouble() < 0.22)
+                {
+                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(spec.AccentDecor, rng, x, y));
+                    occupied[x, y] = true;
+                }
+            }
+        }
+        else if (isOpenScenic)
+        {
+            // NO impassable 2-tile perimeter wall! Populate lush, natural, PASSABLE groves, farms, gardens, ruins, or dunes!
+            bool isWoods = spec.Style == MicroBiomeStyle.DensePassableWoods;
+            double trailAngle = rng.NextDouble() * Math.PI;
+            double tCos = Math.Cos(trailAngle), tSin = Math.Sin(trailAngle);
+
+            for (int dy = -scanR; dy <= scanR; dy++)
+            for (int dx = -scanR; dx <= scanR; dx++)
+            {
+                double nd = ShapeNormDist(dx, dy);
+                if (nd > 1.05) continue;
+                int x = cx + dx, y = cy + dy;
+                if (!geom.IsInsideWithMargin(x, y, 5) || roadMask[x, y] || occupied[x, y] || blocked[x, y]) continue;
+                var tile = geom.GetTile(layer, x, y);
+                if (tile.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
+
+                // Keep a natural 2-tile-wide walkable trail/clearing through the middle so heroes ALWAYS ride freely through!
+                double distFromTrail = Math.Abs(dx * (-tSin) + dy * tCos);
+                if (distFromTrail < 1.6 || (dx * dx + dy * dy) <= 6) continue;
+
+                if (isWoods)
+                {
+                    // Dense passable forest canopy (42% trees in natural clusters with walkable glades + undergrowth!)
+                    double cluster = Math.Sin((x + y) * 0.45 + phase) * Math.Cos((x - y) * 0.35 - phase);
+                    if (cluster > -0.15 && rng.NextDouble() < 0.46)
+                    {
+                        map.Objects.Add(H4BiomeRegistry.InstantiateDecor(spec.BorderDecor, rng, x, y));
+                        occupied[x, y] = true;
+                        blocked[x, y] = true;
+                    }
+                    else if (rng.NextDouble() < 0.22)
+                    {
+                        map.Objects.Add(H4BiomeRegistry.InstantiateDecor(spec.AccentDecor, rng, x, y));
+                        occupied[x, y] = true;
+                    }
+                }
+                else
+                {
+                    // Open living landmark (farmhouses + animals, gardens + flowers, ruined columns, geysers, dunes)
+                    if (nd >= 0.55 && rng.NextDouble() < 0.28)
+                    {
+                        map.Objects.Add(H4BiomeRegistry.InstantiateDecor(spec.BorderDecor, rng, x, y));
+                        occupied[x, y] = true;
+                        if (spec.BorderDecor is BiomeDecorKind.Farms or BiomeDecorKind.BurnedBuildings or BiomeDecorKind.Walls or BiomeDecorKind.RoughRocks)
+                            blocked[x, y] = true;
+                    }
+                    else if (rng.NextDouble() < 0.24)
+                    {
+                        map.Objects.Add(H4BiomeRegistry.InstantiateDecor(spec.AccentDecor, rng, x, y));
+                        occupied[x, y] = true;
+                    }
+                }
+            }
+        }
+        else if (spec.BorderDecor == BiomeDecorKind.Walls)
+        {
+            // True Straight-Lined Stone Fortress Courtyard (4 corner towers .03, straight .01/.02 walls,
+            // and a clean 3-tile entrance gap with optional real Garrison or Border Gate!)
+            int halfW = Math.Clamp(r, 3, 6);
+            int halfH = Math.Clamp(r, 3, 6);
+            bool isEvilWall = spec.GroundBrush is H4Terrain.CursedGround or H4Terrain.VolcanicHot
+                or H4Terrain.VolcanicCool or H4Terrain.ScorchedEarth or H4Terrain.SwampDeep;
+
+            H4GarrisonObject? gateGarrison = null;
+            if (borderGateColor == null && spec.GuardValue >= 4500)
+            {
+                int gVal = Math.Clamp((int)Math.Round(spec.GuardValue * guardMult), 1500, 35000);
+                var guardArmy = H4ObjectCatalog.CreateGuard(_db, rng, cx, cy, gVal, spec.GroundBrush);
+                gateGarrison = new H4GarrisonObject { Owner = H4PlayerColor.Neutral, IsEvil = isEvilWall };
+                foreach (var st in guardArmy.Stacks) gateGarrison.Stacks.Add(st);
+                guardsPlaced++;
+            }
+
+            H4ObjectCatalog.BuildStoneFortressWalls(
+                map, layer, geom, occupied, blocked, roadMask,
+                cx - halfW, cy - halfH, cx + halfW, cy + halfH,
+                isEvilWall, entryAngleSector, gateGarrison);
+
+            if (borderGateColor is int kc)
+            {
+                int gx = entryAngleSector switch { 1 => cx + halfW, 3 => cx - halfW, _ => cx };
+                int gy = entryAngleSector switch { 0 => cy + halfH, 2 => cy - halfH, _ => cy };
+                if (geom.IsInsideWithMargin(gx, gy, 5) && !roadMask[gx, gy])
+                {
+                    map.Objects.Add(H4ObjectCatalog.CreateBorderGate(gx, gy, kc, faceRight: entryAngleSector is 1 or 3));
+                    occupied[gx, gy] = true;
+                }
+            }
+        }
+        else
+        {
+        // Walled Adventure Vault: 100% LEAK-PROOF 2-tile-thick topological perimeter wall hugging its exact geometry,
+        // with a clean 5-tile guarded entrance (or colored Border Gate!).
+        bool isMaze = spec.Style == MicroBiomeStyle.ForestMaze;
+        BiomeDecorKind wallKind = spec.BorderDecor switch
+        {
+            BiomeDecorKind.Flowers or BiomeDecorKind.Mushrooms or BiomeDecorKind.Stumps or BiomeDecorKind.Skeletons or BiomeDecorKind.Cacti
+                => spec.GroundBrush switch
+                {
+                    H4Terrain.Snow or H4Terrain.Ice => BiomeDecorKind.SnowRocks,
+                    H4Terrain.VolcanicHot or H4Terrain.VolcanicCool or H4Terrain.ScorchedEarth => BiomeDecorKind.LavaRocks,
+                    H4Terrain.CursedGround => BiomeDecorKind.DeadTrees,
+                    H4Terrain.SwampDeep or H4Terrain.SwampShallow => BiomeDecorKind.SwampTrees,
+                    H4Terrain.SandDesert => BiomeDecorKind.DesertTrees,
+                    _ => BiomeDecorKind.GrassTrees
+                },
+            _ => spec.BorderDecor
+        };
+
+        int maskR = scanR + 3;
+        int maskDim = maskR * 2 + 1;
+        var insideMask = new bool[maskDim, maskDim];
+        var ring1 = new bool[maskDim, maskDim];
+        var ring2 = new bool[maskDim, maskDim];
+        for (int dy = -maskR; dy <= maskR; dy++)
+        for (int dx = -maskR; dx <= maskR; dx++)
+            insideMask[dx + maskR, dy + maskR] = ShapeNormDist(dx, dy) <= 1.0;
+
+        // Ring 1: exact 8-connected exterior boundary (mathematically 4-connected -> ZERO diagonal leaks!)
+        for (int dy = -maskR + 1; dy <= maskR - 1; dy++)
+        for (int dx = -maskR + 1; dx <= maskR - 1; dx++)
+        {
+            if (insideMask[dx + maskR, dy + maskR]) continue;
+            foreach (var (nx, ny) in H4GridGeometry.Dirs8)
+            {
+                if (insideMask[dx + nx + maskR, dy + ny + maskR])
+                {
+                    ring1[dx + maskR, dy + maskR] = true;
+                    break;
+                }
+            }
+        }
+        // Ring 2: outer reinforcement (4-connected to Ring 1) so no thin tree/rock edge can ever be squeezed through
+        for (int dy = -maskR + 1; dy <= maskR - 1; dy++)
+        for (int dx = -maskR + 1; dx <= maskR - 1; dx++)
+        {
+            if (insideMask[dx + maskR, dy + maskR] || ring1[dx + maskR, dy + maskR]) continue;
+            foreach (var (nx, ny) in H4GridGeometry.Dirs4)
+            {
+                if (ring1[dx + nx + maskR, dy + ny + maskR])
+                {
+                    ring2[dx + maskR, dy + maskR] = true;
+                    break;
+                }
+            }
+        }
+
+        for (int dy = -maskR + 1; dy <= maskR - 1; dy++)
+        for (int dx = -maskR + 1; dx <= maskR - 1; dx++)
+        {
+            int x = cx + dx, y = cy + dy;
+            if (!geom.IsInsideWithMargin(x, y, 5) || roadMask[x, y] || blocked[x, y] || occupied[x, y]) continue;
+            var tile = geom.GetTile(layer, x, y);
+            if (tile.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
+
+            double nd = ShapeNormDist(dx, dy);
+            bool onOuterRim = ring1[dx + maskR, dy + maskR] || ring2[dx + maskR, dy + maskR];
+            bool onInnerMazeRing = isMaze && r >= 7 && nd >= 0.46 && nd <= 0.64;
+            if (!onOuterRim && !onInnerMazeRing) continue;
+
+            int gapSector = onInnerMazeRing ? (entryAngleSector + 2) % 4 : entryAngleSector;
+            bool isGap = gapSector switch
+            {
+                0 => dy > 0 && Math.Abs(dx) <= 2,
+                1 => dx > 0 && Math.Abs(dy) <= 2,
+                2 => dy < 0 && Math.Abs(dx) <= 2,
+                _ => dx < 0 && Math.Abs(dy) <= 2
+            };
+            if (isGap) continue;
+
+            map.Objects.Add(H4BiomeRegistry.InstantiateDecor(wallKind, rng, x, y));
+            occupied[x, y] = true;
+            blocked[x, y] = true;
+        }
+
+        // Place colored Border Gate right in the narrow entrance gap if this mini-biome is keymaster-locked!
+        if (borderGateColor is int kc)
+        {
+            int gx = cx + (entryAngleSector == 1 ? r - 1 : entryAngleSector == 3 ? -(r - 1) : 0);
+            int gy = cy + (entryAngleSector == 0 ? r - 1 : entryAngleSector == 2 ? -(r - 1) : 0);
+            if (geom.IsInsideWithMargin(gx, gy, 5) && !roadMask[gx, gy])
+            {
+                bool faceRight = entryAngleSector is 1 or 3;
+                map.Objects.Add(H4ObjectCatalog.CreateBorderGate(gx, gy, kc, faceRight));
+                occupied[gx, gy] = true;
+            }
+        }
+        } // end else (Walled Adventure Vault)
+
+        // 3. Place the lore buildings, treasures, artifacts, shrines, banks, or dwellings inside
+        //    with FULL footprint collision checks (so Blacksmith NEVER overlaps Mercenary Camp!)
+        (int Dx, int Dy)[] slots = [(0, 0), (-3, -3), (3, -3), (-3, 3), (3, 3), (0, -4)];
+        int slotIdx = 0;
+        (int X, int Y)? primaryLootPos = null;
+        foreach (string tag in spec.BuildingTags)
+        {
+            if (slotIdx >= slots.Length) break;
+            var (sdx, sdy) = slots[slotIdx++];
+            int bx = cx + sdx, by = cy + sdy;
+
+            switch (tag)
+            {
+                case "shrine1":
+                case "shrine2":
+                case "shrine3":
+                case "shrine4":
+                case "shrine5":
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 2, 2, pad: 1)) continue;
+                    int slvl = tag[^1] - '0';
+                    map.Objects.Add(H4ObjectCatalog.CreateShrine(spec.GroundBrush, slvl, rng, bx, by, z: 0));
+                    MarkRect(blocked, size, bx, by, bx + 1, by + 1);
+                    MarkRect(occupied, size, bx - 1, by - 1, bx + 2, by + 2);
+                    break;
+                case "conservatory":
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 2, 2, pad: 1)) continue;
+                    map.Objects.Add(H4ObjectCatalog.CreateConservatory(spec.GroundBrush, rng, bx, by, z: 0));
+                    MarkRect(blocked, size, bx, by, bx + 1, by + 1);
+                    MarkRect(occupied, size, bx - 1, by - 1, bx + 2, by + 2);
+                    break;
+                case "beastmaster":
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 2, 2, pad: 1)) continue;
+                    map.Objects.Add(new H4SchoolObject { X = bx, Y = by, Z = 0, DefName = "Skill Enhancer.beastmaster's hut", SubTypeId = 7, SubTypeName = "beastmasters_hut", SkillMask = [0x00, 0x00, 0x00, 0x0F, 0x01, 0x00] });
+                    MarkRect(blocked, size, bx, by, bx + 1, by + 1);
+                    MarkRect(occupied, size, bx - 1, by - 1, bx + 2, by + 2);
+                    break;
+                case "abandoned_mine":
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 2, pad: 1)) continue;
+                    map.Objects.Add(H4ObjectCatalog.CreateAbandonedMine(rng, bx, by, z: 0));
+                    MarkRect(blocked, size, bx, by, bx + 2, by + 1);
+                    MarkRect(occupied, size, bx - 1, by - 1, bx + 3, by + 2);
+                    break;
+                case "vein":
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 2, 2, pad: 1)) continue;
+                    map.Objects.Add(H4ObjectCatalog.CreateResourceVein(rng, bx, by, z: 0));
+                    MarkRect(blocked, size, bx, by, bx + 1, by + 1);
+                    MarkRect(occupied, size, bx - 1, by - 1, bx + 2, by + 2);
+                    break;
+                case "dwelling3":
+                case "dwelling4":
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 3, pad: 1)) continue;
+                    int dlvl = tag[^1] - '0';
+                    map.Objects.Add(H4ObjectCatalog.CreateBiomeDwelling(spec.GroundBrush, spec.Category, Math.Max(2, dlvl - 1), dlvl, rng, bx, by, z: 0));
+                    MarkRect(blocked, size, bx, by, bx + 2, by + 2);
+                    MarkRect(occupied, size, bx - 1, by - 1, bx + 3, by + 3);
+                    break;
+                case "bank":
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 3, pad: 1)) continue;
+                    var bankBp = H4ObjectCatalog.CreatureBanks[rng.Next(H4ObjectCatalog.CreatureBanks.Length)];
+                    map.Objects.Add(H4ObjectCatalog.Instantiate(bankBp, bx, by));
+                    MarkRect(blocked, size, bx, by, bx + 2, by + 2);
+                    MarkRect(occupied, size, bx - 1, by - 1, bx + 3, by + 3);
+                    break;
+                case "mine_rare":
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 2, pad: 1)) continue;
+                    var mbp = H4ObjectCatalog.RareMines[rng.Next(H4ObjectCatalog.RareMines.Length)];
+                    PlaceMine(map, blocked, occupied, size, mbp, bx, by, out _);
+                    break;
+                case "tree_knowledge":
+                case "learning_stone":
+                case "windmill":
+                case "blacksmith":
+                case "arena":
+                case "merc_camp":
+                case "fountain":
+                case "redwood":
+                case "ice_spire":
+                case "clover":
+                case "coliseum_might":
+                case "coliseum_magic":
+                case "temple":
+                case "mana_well":
+                {
+                    string match = tag switch
+                    {
+                        "tree_knowledge" => "Tree of Knowledge",
+                        "learning_stone" => "Learning Stone",
+                        "windmill"       => "Windmill",
+                        "blacksmith"     => "Blacksmith",
+                        "arena"          => "Arena",
+                        "coliseum_might" => "Coliseum of Might",
+                        "coliseum_magic" => "Coliseum of Magic",
+                        "merc_camp"      => "Mercenary Camp",
+                        "redwood"        => "Redwood Tree",
+                        "ice_spire"      => "Spires of Ice",
+                        "clover"         => "Clover Field",
+                        "mana_well"      => "Magic Well",
+                        "temple"         => spec.GroundBrush switch
+                        {
+                            H4Terrain.CursedGround or H4Terrain.SubterraneanRock => "Temple of Death",
+                            H4Terrain.VolcanicHot or H4Terrain.VolcanicCool or H4Terrain.SwampDeep => "Temple of Chaos",
+                            H4Terrain.Snow or H4Terrain.Ice or H4Terrain.MagicPlains => "Temple of Order",
+                            H4Terrain.GrassDry or H4Terrain.MagicGarden => "Temple of Nature",
+                            _ => "Temple of Life"
+                        },
+                        _                => "Fountain of Fortune"
+                    };
+                    if (enabledBuildings is { Count: > 0 } && !enabledBuildings.Contains(match)) continue;
+                    var pu = H4ObjectCatalog.PowerUpBuildings.FirstOrDefault(p => p.Name == match) ?? H4ObjectCatalog.LearningStone;
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, pu.Width, pu.Height, pad: 1)) continue;
+                    map.Objects.Add(H4ObjectCatalog.Instantiate(pu, bx, by));
+                    MarkRect(blocked, size, bx, by, bx + pu.Width - 1, by + pu.Height - 1);
+                    MarkRect(occupied, size, bx - 1, by - 1, bx + pu.Width, by + pu.Height);
+                    break;
+                }
+                default:
+                {
+                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 1, 1, pad: 0)) continue;
+                    if (tag is "artifact_major" or "artifact_minor")
+                    {
+                        int minT = Math.Clamp(tag == "artifact_major" ? Math.Max(minArtTier, 3) : Math.Max(minArtTier, 2), 1, 4);
+                        int maxT = Math.Clamp(tag == "artifact_major" ? 4 : Math.Max(maxArtTier, 3), minT, 4);
+                        map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(spec.GroundBrush, spec.Category, minT, maxT, allowedArtifacts, rng, bx, by, z: 0, isEquilibris: isEquilibris));
+                    }
+                    else
+                    {
+                        string pickName = tag switch
+                        {
+                            "chest"    => "Treasure Chest",
+                            "campfire" => "Campfire",
+                            "wood"     => "Wood Pile",
+                            "corpse"   => "Skeleton Corpse",
+                            "wagon"    => "Medicine Wagon",
+                            "gem"      => spec.Category is "Arcane" or "Magic" ? "Opal of Magic" : "Ruby of Offense",
+                            _          => "Gold Pile"
+                        };
+                        var bp = H4ObjectCatalog.ClusterPickups.FirstOrDefault(p => p.Name == pickName) ?? H4ObjectCatalog.ClusterPickups[0];
+                        map.Objects.Add(H4ObjectCatalog.Instantiate(bp, bx, by));
+                    }
+                    occupied[bx, by] = true;
+                    primaryLootPos ??= (bx, by);
+                    break;
+                }
+            }
+        }
+
+        // 3b. Extra Rich Thematic Bonus inside every Mini-Biome (higher chance & quantity of matching loot & buildings!)
+        //     Magic/Library -> Magic University + Outdoor Mage Guild + Opal of Magic + extra Magic Lore Artifact!
+        //     War/Camp -> War College + Ruby of Offense; Market -> Trading Post + Treasure Chests; Others -> extra Lore Artifact + Gems!
+        (int Dx, int Dy)[] bonusSlots = [(2, 1), (-2, 1), (1, -2), (-1, 2), (2, -2), (-2, -2)];
+        string microTheme = H4ObjectCatalog.InferBiomeTheme(spec.GroundBrush, spec.Category);
+        int bonusPlaced = 0;
+        foreach (var (bdx, bdy) in bonusSlots)
+        {
+            if (bonusPlaced >= 3) break;
+            int lx = cx + bdx, ly = cy + bdy;
+            if (!geom.IsInsideWithMargin(lx, ly, 5) || roadMask[lx, ly]) continue;
+
+            if (bonusPlaced == 0 && microTheme == "Magic" && IsRectFree(geom, occupied, blocked, roadMask, null, lx, ly, 2, 2, pad: 0))
+            {
+                map.Objects.Add(rng.NextDouble() < 0.5
+                    ? (H4MapObject)H4ObjectCatalog.CreateSchool("Magic", rng, lx, ly, z: 0)
+                    : H4ObjectCatalog.CreateConservatory(spec.GroundBrush, rng, lx, ly, z: 0));
+                MarkRect(blocked, size, lx, ly, lx + 1, ly + 1);
+                MarkRect(occupied, size, lx, ly, lx + 1, ly + 1);
+                bonusPlaced++;
+            }
+            else if (bonusPlaced == 0 && spec.Category.Contains("Рын") && IsRectFree(geom, occupied, blocked, roadMask, null, lx, ly, 2, 2, pad: 0))
+            {
+                var tp = H4ObjectCatalog.PowerUpBuildings.First(p => p.Name == "Trading Post");
+                map.Objects.Add(H4ObjectCatalog.Instantiate(tp, lx, ly));
+                MarkRect(blocked, size, lx, ly, lx + 1, ly + 1);
+                MarkRect(occupied, size, lx, ly, lx + 1, ly + 1);
+                bonusPlaced++;
+            }
+            else if (IsRectFree(geom, occupied, blocked, roadMask, null, lx, ly, 1, 1, pad: 0))
+            {
+                if (bonusPlaced == 1)
+                {
+                    map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(spec.GroundBrush, spec.Category, Math.Max(2, minArtTier), 4, allowedArtifacts, rng, lx, ly, z: 0, isEquilibris: isEquilibris));
+                }
+                else
+                {
+                    string gemName = microTheme switch
+                    {
+                        "Magic" => "Opal of Magic",
+                        "Forest" => "Emerald of Speed",
+                        "Life" or "Snow" => "Sapphire of Health",
+                        _ => "Ruby of Offense"
+                    };
+                    var gbp = H4ObjectCatalog.ClusterPickups.First(p => p.Name == gemName);
+                    map.Objects.Add(H4ObjectCatalog.Instantiate(gbp, lx, ly));
+                }
+                occupied[lx, ly] = true;
+                primaryLootPos ??= (lx, ly);
+                bonusPlaced++;
+            }
+        }
+
+        // 4. Guard the micro-biome entrance with BIOME/LORE-MATCHED creatures!
+        if (spec.GuardValue > 0)
+        {
+            int gVal = (int)Math.Round(spec.GuardValue * Math.Clamp(guardMult, 0.25, 3.0));
+            int gx = antiSteal && primaryLootPos is { } lp ? lp.X : cx + (entryAngleSector == 1 ? r - 1 : entryAngleSector == 3 ? -(r - 1) : 0);
+            int gy = antiSteal && primaryLootPos is { } lp2 ? lp2.Y : cy + (entryAngleSector == 0 ? r - 1 : entryAngleSector == 2 ? -(r - 1) : 1);
+            if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !roadMask[gx, gy])
+            {
+                map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, gx, gy, gVal, spec.GroundBrush, spec.Category));
+                occupied[gx, gy] = true;
+                guardsPlaced++;
+            }
+        }
+
+        // 5. Sprinkle a few thematic accent decorations (bones, flowers, mushrooms, stumps) around the clearing
+        for (int a = 0; a < 4; a++)
+        {
+            int ax = cx + rng.Next(-r + 1, r);
+            int ay = cy + rng.Next(-r + 1, r);
+            if (!geom.IsInsideWithMargin(ax, ay, 5) || occupied[ax, ay] || blocked[ax, ay] || roadMask[ax, ay]) continue;
+            map.Objects.Add(H4BiomeRegistry.InstantiateDecor(spec.AccentDecor, rng, ax, ay));
+            occupied[ax, ay] = true;
+        }
+    }
+
+}

@@ -1,0 +1,79 @@
+{
+  "Name": "H4 One Big Island 1v1 (Medium)",
+  "Description": "One large organic island surrounded by deep ocean, beaches, coastal shipyards, and rich sea treasures.",
+  "MapSize": "Medium",
+  "Geography": "OneBigIsland",
+  "EnablePortals": true,
+  "AntiStealGuards": false,
+  "HasUnderground": false,
+  "PlayerCount": 2,
+  "Zones": [
+    {
+      "Id": 1,
+      "Name": "West Coast Start",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 0,
+      "AnchorX": 0.36,
+      "AnchorY": 0.36,
+      "Weight": 1,
+      "Terrain": "GrassLush",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 0,
+      "TreasureBudget": 20000,
+      "MinGuardValue": 800,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 2,
+      "Name": "East Coast Start",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 1,
+      "AnchorX": 0.64,
+      "AnchorY": 0.64,
+      "Weight": 1,
+      "Terrain": "GrassDry",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 0,
+      "TreasureBudget": 20000,
+      "MinGuardValue": 800,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 3,
+      "Name": "Island Heart",
+      "Type": "Treasure",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.5,
+      "AnchorY": 0.5,
+      "Weight": 1.1,
+      "Terrain": "SandDesert",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 2,
+      "GoldMines": 2,
+      "TreasureBudget": 48000,
+      "MinGuardValue": 5500,
+      "MaxGuardValue": 20000
+    }
+  ],
+  "Connections": [
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 3,
+      "GuardValue": 10000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 3,
+      "GuardValue": 10000,
+      "HasRoad": true,
+      "IsPortal": false
+    }
+  ]
+}

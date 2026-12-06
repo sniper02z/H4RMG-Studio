@@ -1,0 +1,127 @@
+{
+  "Name": "H4 Barren Wastes \u0026 Oases (Unbalanced 4P)",
+  "Description": "Sharply uneven starts: lush golden oases vs harsh volcanic badlands with a secret portal straight into a massive treasure basin.",
+  "MapSize": "Large",
+  "Geography": "InlandLakes",
+  "EnablePortals": true,
+  "AntiStealGuards": false,
+  "HasUnderground": true,
+  "PlayerCount": 4,
+  "Zones": [
+    {
+      "Id": 1,
+      "Name": "Harsh Badlands (Red)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 0,
+      "AnchorX": 0.24,
+      "AnchorY": 0.44,
+      "Weight": 0.65,
+      "Terrain": "VolcanicHot",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 1,
+      "GoldMines": 0,
+      "TreasureBudget": 12000,
+      "MinGuardValue": 600,
+      "MaxGuardValue": 3200
+    },
+    {
+      "Id": 2,
+      "Name": "Golden Oasis (Blue)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 1,
+      "AnchorX": 0.74,
+      "AnchorY": 0.56,
+      "Weight": 1.4,
+      "Terrain": "GrassLush",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 3,
+      "GoldMines": 2,
+      "TreasureBudget": 38000,
+      "MinGuardValue": 700,
+      "MaxGuardValue": 5500
+    },
+    {
+      "Id": 3,
+      "Name": "Frozen Frontier (Green)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 2,
+      "AnchorX": 0.48,
+      "AnchorY": 0.22,
+      "Weight": 0.9,
+      "Terrain": "Snow",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 20000,
+      "MinGuardValue": 700,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 4,
+      "Name": "Dune Empire (Orange)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 3,
+      "AnchorX": 0.52,
+      "AnchorY": 0.78,
+      "Weight": 1.25,
+      "Terrain": "SandDesert",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 30000,
+      "MinGuardValue": 700,
+      "MaxGuardValue": 5500
+    },
+    {
+      "Id": 5,
+      "Name": "Sunken Treasure Basin",
+      "Type": "Treasure",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.5,
+      "AnchorY": 0.5,
+      "Weight": 1.35,
+      "Terrain": "SwampDeep",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 4,
+      "GoldMines": 2,
+      "TreasureBudget": 82000,
+      "MinGuardValue": 8000,
+      "MaxGuardValue": 28000
+    }
+  ],
+  "Connections": [
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 5,
+      "GuardValue": 7000,
+      "HasRoad": false,
+      "IsPortal": true
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 5,
+      "GuardValue": 13000,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 3,
+      "ToZoneId": 5,
+      "GuardValue": 9500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 4,
+      "ToZoneId": 5,
+      "GuardValue": 11000,
+      "HasRoad": true,
+      "IsPortal": false
+    }
+  ]
+}

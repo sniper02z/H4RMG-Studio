@@ -1,0 +1,141 @@
+{
+  "Name": "H4 Co-op Crusade 2v2 (Large)",
+  "Description": "Built for 2v2 Co-op: allied players share a connected homeland valley separated by mountain ridges and a rich plateau from 2 AI overlords.",
+  "MapSize": "Large",
+  "Geography": "InlandLakes",
+  "EnablePortals": true,
+  "AntiStealGuards": false,
+  "HasUnderground": true,
+  "PlayerCount": 4,
+  "Zones": [
+    {
+      "Id": 1,
+      "Name": "Allied West (Red)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 0,
+      "AnchorX": 0.3,
+      "AnchorY": 0.28,
+      "Weight": 1,
+      "Terrain": "GrassLush",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 24000,
+      "MinGuardValue": 600,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 2,
+      "Name": "Allied North (Blue)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 1,
+      "AnchorX": 0.54,
+      "AnchorY": 0.22,
+      "Weight": 1,
+      "Terrain": "GrassDry",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 24000,
+      "MinGuardValue": 600,
+      "MaxGuardValue": 4500
+    },
+    {
+      "Id": 3,
+      "Name": "Overlord East (Green AI)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 2,
+      "AnchorX": 0.72,
+      "AnchorY": 0.7,
+      "Weight": 1.1,
+      "Terrain": "VolcanicCool",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 28000,
+      "MinGuardValue": 700,
+      "MaxGuardValue": 5000
+    },
+    {
+      "Id": 4,
+      "Name": "Overlord South (Orange AI)",
+      "Type": "PlayerStart",
+      "OwnerPlayerIndex": 3,
+      "AnchorX": 0.46,
+      "AnchorY": 0.78,
+      "Weight": 1.1,
+      "Terrain": "Snow",
+      "NeutralTowns": 0,
+      "GuaranteedWoodAndOre": true,
+      "RareMines": 2,
+      "GoldMines": 1,
+      "TreasureBudget": 28000,
+      "MinGuardValue": 700,
+      "MaxGuardValue": 5000
+    },
+    {
+      "Id": 5,
+      "Name": "Central Crusade Plateau",
+      "Type": "Treasure",
+      "OwnerPlayerIndex": null,
+      "AnchorX": 0.5,
+      "AnchorY": 0.5,
+      "Weight": 1.25,
+      "Terrain": "SandDesert",
+      "NeutralTowns": 1,
+      "GuaranteedWoodAndOre": false,
+      "RareMines": 3,
+      "GoldMines": 2,
+      "TreasureBudget": 75000,
+      "MinGuardValue": 7000,
+      "MaxGuardValue": 26000
+    }
+  ],
+  "Connections": [
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 2,
+      "GuardValue": 3500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 3,
+      "ToZoneId": 4,
+      "GuardValue": 3500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 1,
+      "ToZoneId": 5,
+      "GuardValue": 9500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 2,
+      "ToZoneId": 5,
+      "GuardValue": 9500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 3,
+      "ToZoneId": 5,
+      "GuardValue": 9500,
+      "HasRoad": true,
+      "IsPortal": false
+    },
+    {
+      "FromZoneId": 4,
+      "ToZoneId": 5,
+      "GuardValue": 9500,
+      "HasRoad": true,
+      "IsPortal": false
+    }
+  ]
+}
