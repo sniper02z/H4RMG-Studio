@@ -11,9 +11,9 @@ public sealed partial class H4MapGenerator
         H4Map map, H4TerrainLayer layer, H4GridGeometry geom,
         bool[,] occupied, bool[,] blocked, bool[,] roadMask,
         H4MicroBiomeSpec spec, int cx, int cy, int r, int? borderGateColor,
-        bool antiSteal, double guardMult, int minArtTier, int maxArtTier,
+        bool antiSteal, double guardMult, double artifactMult, int minArtTier, int maxArtTier,
         HashSet<int>? allowedArtifacts, HashSet<string>? enabledBuildings, bool isEquilibris,
-        Random rng, ref int guardsPlaced)
+        bool experimentalSchoolSkills, Random rng, ref int guardsPlaced)
     {
         int size = geom.Size;
         double phase = rng.NextDouble() * 6.28;
@@ -311,12 +311,14 @@ public sealed partial class H4MapGenerator
                     MarkRect(occupied, size, bx - 1, by - 1, bx + 2, by + 2);
                     break;
                 case "conservatory":
+                    if (!IsLandmarkEnabled(enabledBuildings, "Outdoor Mage Guilds")) continue;
                     if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 2, 2, pad: 1)) continue;
                     map.Objects.Add(H4ObjectCatalog.CreateConservatory(spec.GroundBrush, rng, bx, by, z: 0));
                     MarkRect(blocked, size, bx, by, bx + 1, by + 1);
                     MarkRect(occupied, size, bx - 1, by - 1, bx + 2, by + 2);
                     break;
                 case "beastmaster":
+                    if (!IsLandmarkEnabled(enabledBuildings, "Skill Schools")) continue;
                     if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 2, 2, pad: 1)) continue;
                     map.Objects.Add(new H4SchoolObject { X = bx, Y = by, Z = 0, DefName = "Skill Enhancer.beastmaster's hut", SubTypeId = 7, SubTypeName = "beastmasters_hut", SkillMask = [0x00, 0x00, 0x00, 0x0F, 0x01, 0x00] });
                     MarkRect(blocked, size, bx, by, bx + 1, by + 1);
@@ -338,22 +340,33 @@ public sealed partial class H4MapGenerator
                 case "dwelling4":
                     if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 3, pad: 1)) continue;
                     int dlvl = tag[^1] - '0';
-                    map.Objects.Add(H4ObjectCatalog.CreateBiomeDwelling(spec.GroundBrush, spec.Category, Math.Max(2, dlvl - 1), dlvl, rng, bx, by, z: 0));
+                    if (enabledBuildings != null && !H4ObjectCatalog.SpecificDwellings.Any(d => enabledBuildings.Contains(d.DefName))) continue;
+                    map.Objects.Add(H4ObjectCatalog.CreateBiomeDwelling(spec.GroundBrush, spec.Category, Math.Max(2, dlvl - 1), dlvl, rng, bx, by, z: 0, enabledBuildings: enabledBuildings));
                     MarkRect(blocked, size, bx, by, bx + 2, by + 2);
                     MarkRect(occupied, size, bx - 1, by - 1, bx + 3, by + 3);
                     break;
                 case "bank":
+                {
                     if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 3, pad: 1)) continue;
-                    var bankBp = H4ObjectCatalog.CreatureBanks[rng.Next(H4ObjectCatalog.CreatureBanks.Length)];
+                    var allowedBanks = enabledBuildings != null
+                        ? H4ObjectCatalog.CreatureBanks.Where(b => enabledBuildings.Contains(b.Name)).ToArray()
+                        : H4ObjectCatalog.CreatureBanks;
+                    if (allowedBanks.Length == 0) continue;
+                    var bankBp = allowedBanks[rng.Next(allowedBanks.Length)];
                     map.Objects.Add(H4ObjectCatalog.Instantiate(bankBp, bx, by));
                     MarkRect(blocked, size, bx, by, bx + 2, by + 2);
                     MarkRect(occupied, size, bx - 1, by - 1, bx + 3, by + 3);
                     break;
+                }
                 case "mine_rare":
+                {
                     if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 2, pad: 1)) continue;
-                    var mbp = H4ObjectCatalog.RareMines[rng.Next(H4ObjectCatalog.RareMines.Length)];
+                    var allowedMines = H4ObjectCatalog.RareMines.Where(m => IsMineEnabled(enabledBuildings, m)).ToArray();
+                    if (allowedMines.Length == 0) continue;
+                    var mbp = allowedMines[rng.Next(allowedMines.Length)];
                     PlaceMine(map, blocked, occupied, size, mbp, bx, by, out _);
                     break;
+                }
                 case "tree_knowledge":
                 case "learning_stone":
                 case "windmill":
@@ -393,7 +406,7 @@ public sealed partial class H4MapGenerator
                         },
                         _                => "Fountain of Fortune"
                     };
-                    if (enabledBuildings is { Count: > 0 } && !enabledBuildings.Contains(match)) continue;
+                    if (enabledBuildings != null && !enabledBuildings.Contains(match)) continue;
                     var pu = H4ObjectCatalog.PowerUpBuildings.FirstOrDefault(p => p.Name == match) ?? H4ObjectCatalog.LearningStone;
                     if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, pu.Width, pu.Height, pad: 1)) continue;
                     map.Objects.Add(H4ObjectCatalog.Instantiate(pu, bx, by));
@@ -404,7 +417,7 @@ public sealed partial class H4MapGenerator
                 default:
                 {
                     if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 1, 1, pad: 0)) continue;
-                    if (tag is "artifact_major" or "artifact_minor")
+                    if (tag is "artifact_major" or "artifact_minor" && artifactMult > 0.001)
                     {
                         int minT = Math.Clamp(tag == "artifact_major" ? Math.Max(minArtTier, 3) : Math.Max(minArtTier, 2), 1, 4);
                         int maxT = Math.Clamp(tag == "artifact_major" ? 4 : Math.Max(maxArtTier, 3), minT, 4);
@@ -414,7 +427,7 @@ public sealed partial class H4MapGenerator
                     {
                         string pickName = tag switch
                         {
-                            "chest"    => "Treasure Chest",
+                            "chest" or "artifact_major" or "artifact_minor" => "Treasure Chest",
                             "campfire" => "Campfire",
                             "wood"     => "Wood Pile",
                             "corpse"   => "Skeleton Corpse",
@@ -446,14 +459,20 @@ public sealed partial class H4MapGenerator
 
             if (bonusPlaced == 0 && microTheme == "Magic" && IsRectFree(geom, occupied, blocked, roadMask, null, lx, ly, 2, 2, pad: 0))
             {
-                map.Objects.Add(rng.NextDouble() < 0.5
-                    ? (H4MapObject)H4ObjectCatalog.CreateSchool("Magic", rng, lx, ly, z: 0)
-                    : H4ObjectCatalog.CreateConservatory(spec.GroundBrush, rng, lx, ly, z: 0));
-                MarkRect(blocked, size, lx, ly, lx + 1, ly + 1);
-                MarkRect(occupied, size, lx, ly, lx + 1, ly + 1);
-                bonusPlaced++;
+                bool allowSch = IsLandmarkEnabled(enabledBuildings, "Skill Schools");
+                bool allowCons = IsLandmarkEnabled(enabledBuildings, "Outdoor Mage Guilds");
+                if (allowSch || allowCons)
+                {
+                    bool pickSch = allowSch && (!allowCons || rng.NextDouble() < 0.5);
+                    map.Objects.Add(pickSch
+                        ? (H4MapObject)H4ObjectCatalog.CreateSchool("Magic", rng, lx, ly, z: 0, experimentalSkills: experimentalSchoolSkills)
+                        : H4ObjectCatalog.CreateConservatory(spec.GroundBrush, rng, lx, ly, z: 0));
+                    MarkRect(blocked, size, lx, ly, lx + 1, ly + 1);
+                    MarkRect(occupied, size, lx, ly, lx + 1, ly + 1);
+                    bonusPlaced++;
+                }
             }
-            else if (bonusPlaced == 0 && spec.Category.Contains("Рын") && IsRectFree(geom, occupied, blocked, roadMask, null, lx, ly, 2, 2, pad: 0))
+            else if (bonusPlaced == 0 && (spec.Category.Contains("Рын") || spec.Category == "Market") && IsLandmarkEnabled(enabledBuildings, "Trading Post") && IsRectFree(geom, occupied, blocked, roadMask, null, lx, ly, 2, 2, pad: 0))
             {
                 var tp = H4ObjectCatalog.PowerUpBuildings.First(p => p.Name == "Trading Post");
                 map.Objects.Add(H4ObjectCatalog.Instantiate(tp, lx, ly));
@@ -463,7 +482,7 @@ public sealed partial class H4MapGenerator
             }
             else if (IsRectFree(geom, occupied, blocked, roadMask, null, lx, ly, 1, 1, pad: 0))
             {
-                if (bonusPlaced == 1)
+                if (bonusPlaced == 1 && artifactMult > 0.001)
                 {
                     map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(spec.GroundBrush, spec.Category, Math.Max(2, minArtTier), 4, allowedArtifacts, rng, lx, ly, z: 0, isEquilibris: isEquilibris));
                 }

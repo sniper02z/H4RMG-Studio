@@ -53,11 +53,19 @@ public sealed class FineTuningState
 }
 
 /// <summary>
-/// Persists all user checkbox preferences (Fine Tuning, Starter Guarantees, Balance, Scripts)
-/// to templates/rmg_preferences.json so every next map uses the user's saved rules!
+/// Persists user preferences (Language, Game Profile, Data/Maps folders per profile,
+/// Fine Tuning, Starter Guarantees, Balance, Scripts, and Catalog filters)
+/// to templates/rmg_preferences.json so every next launch keeps the user's exact setup!
 /// </summary>
 public sealed class RmgUserPreferences
 {
+    public int Language { get; set; } = 1;     // 0 = Russian, 1 = English
+    public int GameProfile { get; set; } = 0;  // 0 = Equilibris 3.51, 1 = HoMM 4 Complete
+    public string? EquiDataDir { get; set; }
+    public string? EquiOutDir { get; set; }
+    public string? CompDataDir { get; set; }
+    public string? CompOutDir { get; set; }
+
     public bool HasUnderground { get; set; } = true;
     public int UndergroundStyle { get; set; } = 0;
     public bool EnablePortals { get; set; } = true;
@@ -67,6 +75,7 @@ public sealed class RmgUserPreferences
     public bool WanderingArmies { get; set; } = false;
     public bool PirateShips { get; set; } = true;
     public bool ExperimentalSchoolSkills { get; set; } = false;
+    public int NeutralTownsOverride { get; set; } = -1;
 
     public bool StarterWoodAndOre { get; set; } = true;
     public bool StarterGoldMine { get; set; } = true;
@@ -97,6 +106,11 @@ public sealed class RmgUserPreferences
     public bool EvCourierAndPass { get; set; } = true;
     public int VictoryMode { get; set; } = 0;
 
+    public List<string>? EnabledBaseBiomeIds { get; set; }
+    public List<string>? EnabledMicroBiomeIds { get; set; }
+    public List<int>? AllowedArtifactIds { get; set; }
+    public List<string>? EnabledBuildings { get; set; }
+
     public static string ResolveConfigPath()
     {
         string local = Path.Combine(AppContext.BaseDirectory, "templates", "rmg_preferences.json");
@@ -109,14 +123,23 @@ public sealed class RmgUserPreferences
         return local;
     }
 
-    public static void LoadInto(FineTuningState ft, ref BalanceOptions bal, ScriptsState sc)
+    public static RmgUserPreferences? LoadRaw()
     {
         try
         {
             string path = ResolveConfigPath();
-            if (!File.Exists(path)) return;
-            var p = JsonSerializer.Deserialize<RmgUserPreferences>(File.ReadAllText(path));
-            if (p == null) return;
+            if (!File.Exists(path)) return null;
+            return JsonSerializer.Deserialize<RmgUserPreferences>(File.ReadAllText(path));
+        }
+        catch { return null; }
+    }
+
+    public static RmgUserPreferences? LoadInto(FineTuningState ft, ref BalanceOptions bal, ScriptsState sc)
+    {
+        var p = LoadRaw();
+        if (p == null) return null;
+        try
+        {
             ft.HasUnderground = p.HasUnderground;
             ft.UndergroundStyle = Enum.IsDefined(typeof(H4Rmg.Engine.UndergroundStyle), p.UndergroundStyle)
                 ? (H4Rmg.Engine.UndergroundStyle)p.UndergroundStyle
@@ -128,6 +151,7 @@ public sealed class RmgUserPreferences
             ft.WanderingArmies = p.WanderingArmies;
             ft.PirateShips = p.PirateShips;
             ft.ExperimentalSchoolSkills = p.ExperimentalSchoolSkills;
+            ft.NeutralTownsOverride = Math.Clamp(p.NeutralTownsOverride, -1, 16);
             ft.StarterWoodAndOre = p.StarterWoodAndOre;
             ft.StarterGoldMine = p.StarterGoldMine;
             ft.StarterRareMines = p.StarterRareMines;
@@ -155,14 +179,28 @@ public sealed class RmgUserPreferences
                 : DynamicVictoryMode.AutoSurprise;
         }
         catch { /* ignore malformed user JSON */ }
+        return p;
     }
 
-    public static void SaveFrom(FineTuningState ft, BalanceOptions bal, ScriptsState sc)
+    public static void SaveFrom(
+        FineTuningState ft, BalanceOptions bal, ScriptsState sc,
+        int language, int gameProfile,
+        string equiDataDir, string equiOutDir, string compDataDir, string compOutDir,
+        HashSet<string>? enabledBaseBiomes = null,
+        HashSet<string>? enabledMicroBiomes = null,
+        HashSet<int>? allowedArtifacts = null,
+        HashSet<string>? enabledBuildings = null)
     {
         try
         {
             var p = new RmgUserPreferences
             {
+                Language = language,
+                GameProfile = gameProfile,
+                EquiDataDir = equiDataDir,
+                EquiOutDir = equiOutDir,
+                CompDataDir = compDataDir,
+                CompOutDir = compOutDir,
                 HasUnderground = ft.HasUnderground,
                 UndergroundStyle = (int)ft.UndergroundStyle,
                 EnablePortals = ft.EnablePortals,
@@ -172,6 +210,7 @@ public sealed class RmgUserPreferences
                 WanderingArmies = ft.WanderingArmies,
                 PirateShips = ft.PirateShips,
                 ExperimentalSchoolSkills = ft.ExperimentalSchoolSkills,
+                NeutralTownsOverride = ft.NeutralTownsOverride,
                 StarterWoodAndOre = ft.StarterWoodAndOre,
                 StarterGoldMine = ft.StarterGoldMine,
                 StarterRareMines = ft.StarterRareMines,
@@ -197,7 +236,11 @@ public sealed class RmgUserPreferences
                 EvRoadside = sc.EvRoadside,
                 EvSeerMiniQuests = sc.EvSeerMiniQuests,
                 EvCourierAndPass = sc.EvCourierAndPass,
-                VictoryMode = (int)sc.VictoryMode
+                VictoryMode = (int)sc.VictoryMode,
+                EnabledBaseBiomeIds = enabledBaseBiomes?.ToList(),
+                EnabledMicroBiomeIds = enabledMicroBiomes?.ToList(),
+                AllowedArtifactIds = allowedArtifacts?.ToList(),
+                EnabledBuildings = enabledBuildings?.ToList()
             };
             string path = ResolveConfigPath();
             File.WriteAllText(path, JsonSerializer.Serialize(p, new JsonSerializerOptions { WriteIndented = true }));

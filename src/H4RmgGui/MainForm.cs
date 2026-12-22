@@ -12,7 +12,7 @@ namespace H4RmgGui;
 /// </summary>
 public sealed class MainForm : Form
 {
-    public const string AppVersion = "v1.20";
+    public const string AppVersion = "v1.21";
     private readonly ComboBox _cmbLanguage;
     private readonly ComboBox _cmbProfile;
     private readonly TextBox _txtDataDir;
@@ -56,6 +56,11 @@ public sealed class MainForm : Form
 
     private static readonly string DefaultEquiDir = @"D:\games\HoMM 4+equilibris";
     private static readonly string DefaultCompDir = @"D:\games\HoMM 4 Complete";
+    private string _equiDataDir = Path.Combine(DefaultEquiDir, "Data");
+    private string _equiOutDir = Path.Combine(DefaultEquiDir, "maps");
+    private string _compDataDir = Path.Combine(DefaultCompDir, "Data");
+    private string _compOutDir = Path.Combine(DefaultCompDir, "maps");
+    private bool _loadingPrefs = true;
     private static readonly string DefaultTemplatesDir =
         Directory.Exists(Path.Combine(AppContext.BaseDirectory, "templates"))
             ? Path.Combine(AppContext.BaseDirectory, "templates")
@@ -171,10 +176,12 @@ public sealed class MainForm : Form
         _cmbProfile.SelectedIndexChanged += (_, _) => OnProfileChanged();
         AddField("Версия игры:", "Game Profile:", _cmbProfile);
 
-        _txtDataDir = CreateTextBox(Path.Combine(DefaultEquiDir, "Data"));
+        _txtDataDir = CreateTextBox(_equiDataDir);
+        _txtDataDir.Leave += (_, _) => { SyncActiveProfileFoldersFromUi(); SaveAllPreferences(); };
         AddField("Папка Data:", "Data Folder:", WrapWithButton(_txtDataDir, "...", () => BrowseFolder(_txtDataDir)));
 
-        _txtOutDir = CreateTextBox(Path.Combine(DefaultEquiDir, "maps"));
+        _txtOutDir = CreateTextBox(_equiOutDir);
+        _txtOutDir.Leave += (_, _) => { SyncActiveProfileFoldersFromUi(); SaveAllPreferences(); };
         AddField("Сохранять в:", "Save Maps To:", WrapWithButton(_txtOutDir, "...", () => BrowseFolder(_txtOutDir)));
 
         // 2. Map & Geography
@@ -400,13 +407,69 @@ public sealed class MainForm : Form
             "■ Towns   ● Mines (gold)   ◆ Shipyards (cyan)   ◆ Subterranean Gates (green)   ○ Portals (pink/blue)   ◆ Banks (red)   ● Dwellings (orange)"));
         rightLayout.Controls.Add(_lblLegend, 0, 2);
 
-        _cmbLanguage.SelectedIndexChanged += (_, _) => ApplyLanguageUi();
+        _cmbLanguage.SelectedIndexChanged += (_, _) =>
+        {
+            ApplyLanguageUi();
+            if (!_loadingPrefs) SaveAllPreferences();
+        };
+        FormClosing += (_, _) =>
+        {
+            SyncActiveProfileFoldersFromUi();
+            SaveAllPreferences();
+        };
+
         PopulateTemplatesForPlayerCount("classic");
-        RmgUserPreferences.LoadInto(_tuning, ref _balance, _scripts);
+        var savedPrefs = RmgUserPreferences.LoadInto(_tuning, ref _balance, _scripts);
+        if (savedPrefs != null)
+        {
+            if (!string.IsNullOrWhiteSpace(savedPrefs.EquiDataDir)) _equiDataDir = savedPrefs.EquiDataDir;
+            if (!string.IsNullOrWhiteSpace(savedPrefs.EquiOutDir)) _equiOutDir = savedPrefs.EquiOutDir;
+            if (!string.IsNullOrWhiteSpace(savedPrefs.CompDataDir)) _compDataDir = savedPrefs.CompDataDir;
+            if (!string.IsNullOrWhiteSpace(savedPrefs.CompOutDir)) _compOutDir = savedPrefs.CompOutDir;
+            if (savedPrefs.EnabledBaseBiomeIds != null) _enabledBaseBiomeIds = new HashSet<string>(savedPrefs.EnabledBaseBiomeIds);
+            if (savedPrefs.EnabledMicroBiomeIds != null) _enabledMicroBiomeIds = new HashSet<string>(savedPrefs.EnabledMicroBiomeIds);
+            if (savedPrefs.AllowedArtifactIds != null) _allowedArtifactIds = new HashSet<int>(savedPrefs.AllowedArtifactIds);
+            if (savedPrefs.EnabledBuildings != null) _enabledBuildings = new HashSet<string>(savedPrefs.EnabledBuildings);
+
+            _cmbLanguage.SelectedIndex = Math.Clamp(savedPrefs.Language, 0, _cmbLanguage.Items.Count - 1);
+            _cmbProfile.SelectedIndex = Math.Clamp(savedPrefs.GameProfile, 0, _cmbProfile.Items.Count - 1);
+        }
+        bool startEqui = _cmbProfile.SelectedIndex == 0;
+        _txtDataDir.Text = startEqui ? _equiDataDir : _compDataDir;
+        _txtOutDir.Text = startEqui ? _equiOutDir : _compOutDir;
+        _loadingPrefs = false;
+
         ApplyLanguageUi();
         _lblStats.Text = SelectedLanguage == H4Language.English
             ? "Ready — configure settings and click 'Generate Preview'."
             : "Готово — выберите параметры и нажмите «Сгенерировать превью».";
+    }
+
+    private void SyncActiveProfileFoldersFromUi()
+    {
+        string d = _txtDataDir.Text.Trim();
+        string o = _txtOutDir.Text.Trim();
+        if (_cmbProfile.SelectedIndex == 0)
+        {
+            if (!string.IsNullOrEmpty(d)) _equiDataDir = d;
+            if (!string.IsNullOrEmpty(o)) _equiOutDir = o;
+        }
+        else
+        {
+            if (!string.IsNullOrEmpty(d)) _compDataDir = d;
+            if (!string.IsNullOrEmpty(o)) _compOutDir = o;
+        }
+    }
+
+    private void SaveAllPreferences()
+    {
+        if (_loadingPrefs) return;
+        SyncActiveProfileFoldersFromUi();
+        RmgUserPreferences.SaveFrom(
+            _tuning, _balance, _scripts,
+            _cmbLanguage.SelectedIndex, _cmbProfile.SelectedIndex,
+            _equiDataDir, _equiOutDir, _compDataDir, _compOutDir,
+            _enabledBaseBiomeIds, _enabledMicroBiomeIds, _allowedArtifactIds, _enabledBuildings);
     }
 
     private void OpenFineTuning()
@@ -414,7 +477,7 @@ public sealed class MainForm : Form
         using var dlg = new FineTuningDialog(_tuning, SelectedLanguage);
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
-            RmgUserPreferences.SaveFrom(_tuning, _balance, _scripts);
+            SaveAllPreferences();
             UpdateSummaryLabel();
         }
     }
@@ -426,6 +489,7 @@ public sealed class MainForm : Form
         {
             _enabledBaseBiomeIds = dlg.EnabledBaseIds;
             _enabledMicroBiomeIds = dlg.EnabledMicroIds;
+            SaveAllPreferences();
             UpdateSummaryLabel();
         }
     }
@@ -446,6 +510,7 @@ public sealed class MainForm : Form
             if (dlg.ShowDialog(this) == DialogResult.OK)
             {
                 _allowedArtifactIds = dlg.AllowedArtifactIds;
+                SaveAllPreferences();
                 UpdateSummaryLabel();
             }
         }
@@ -461,7 +526,7 @@ public sealed class MainForm : Form
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             _balance = dlg.Result;
-            RmgUserPreferences.SaveFrom(_tuning, _balance, _scripts);
+            SaveAllPreferences();
             UpdateSummaryLabel();
         }
     }
@@ -472,6 +537,7 @@ public sealed class MainForm : Form
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             _enabledBuildings = dlg.EnabledBuildings;
+            SaveAllPreferences();
             UpdateSummaryLabel();
         }
     }
@@ -560,7 +626,7 @@ public sealed class MainForm : Form
         using var dlg = new ScriptsDialog(_scripts, SelectedLanguage);
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
-            RmgUserPreferences.SaveFrom(_tuning, _balance, _scripts);
+            SaveAllPreferences();
             UpdateSummaryLabel();
         }
     }
@@ -644,15 +710,20 @@ public sealed class MainForm : Form
     {
         using var dlg = new FolderBrowserDialog { SelectedPath = target.Text };
         if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
             target.Text = dlg.SelectedPath;
+            SyncActiveProfileFoldersFromUi();
+            SaveAllPreferences();
+        }
     }
 
     private void OnProfileChanged()
     {
+        if (_loadingPrefs) return;
         bool isEqui = _cmbProfile.SelectedIndex == 0;
-        string root = isEqui ? DefaultEquiDir : DefaultCompDir;
-        _txtDataDir.Text = Path.Combine(root, "Data");
-        _txtOutDir.Text = Path.Combine(root, "maps");
+        _txtDataDir.Text = isEqui ? _equiDataDir : _compDataDir;
+        _txtOutDir.Text = isEqui ? _equiOutDir : _compOutDir;
+        SaveAllPreferences();
     }
 
     private int SelectedPlayerCount => Math.Clamp(_cmbPlayerCount.SelectedIndex + 2, 2, 6);

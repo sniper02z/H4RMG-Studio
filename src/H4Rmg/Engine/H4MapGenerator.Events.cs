@@ -20,18 +20,47 @@ public sealed partial class H4MapGenerator
         int size = geom.Size;
 
         var bridgeSet = new HashSet<(int X, int Y)>();
+        var portalsByChannel = new Dictionary<int, List<H4PortalObject>>();
         foreach (var o in map.Objects)
-            if (o.Z == 0 && o is H4AlignedObject ao && ao.TypeName == "bridge")
+        {
+            if (o.Z != 0) continue;
+            if (o is H4AlignedObject ao && ao.TypeName == "bridge")
                 bridgeSet.Add((ao.X, ao.Y));
+            else if (o is H4PortalObject po)
+            {
+                if (!portalsByChannel.TryGetValue(po.Channel, out var list))
+                    portalsByChannel[po.Channel] = list = new List<H4PortalObject>();
+                list.Add(po);
+            }
+        }
 
         var reachable = new bool[size, size];
         var q = new Queue<(int X, int Y)>();
+        var visitedPortalChannels = new HashSet<int>();
         foreach (var g in startGates)
         {
             if (geom.IsInside(g.X, g.Y) && !reachable[g.X, g.Y])
             {
                 reachable[g.X, g.Y] = true;
                 q.Enqueue(g);
+            }
+        }
+
+        void EnqueuePortalExits(int ch)
+        {
+            if (!visitedPortalChannels.Add(ch) || !portalsByChannel.TryGetValue(ch, out var exits)) return;
+            foreach (var p in exits)
+            {
+                for (int dy = -2; dy <= 3; dy++)
+                for (int dx = -2; dx <= 3; dx++)
+                {
+                    int ex = p.X + dx, ey = p.Y + dy;
+                    if (!geom.IsInside(ex, ey) || reachable[ex, ey] || blocked[ex, ey]) continue;
+                    var et = geom.GetTile(layer, ex, ey).Terrain;
+                    if (et is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
+                    reachable[ex, ey] = true;
+                    q.Enqueue((ex, ey));
+                }
             }
         }
 
@@ -54,6 +83,19 @@ public sealed partial class H4MapGenerator
                 }
                 reachable[nx, ny] = true;
                 q.Enqueue((nx, ny));
+            }
+            // Traverse Two-Way Gateways & One-Way Teleporters so Portal Arena zones stay reachable!
+            foreach (var kv in portalsByChannel)
+            {
+                if (visitedPortalChannels.Contains(kv.Key)) continue;
+                foreach (var p in kv.Value)
+                {
+                    if (p.Kind != H4PortalKind.OneWayOut && Math.Abs(p.X - x) <= 2 && Math.Abs(p.Y - y) <= 2)
+                    {
+                        EnqueuePortalExits(kv.Key);
+                        break;
+                    }
+                }
             }
         }
 
@@ -814,10 +856,33 @@ public sealed partial class H4MapGenerator
             ];
             map.TimedEvents.Add(courierPool[rng.Next(courierPool.Length)]); // 1 concise courier event per map!
         }
+    }
 
-        // === 5. MONTH-2 DYNAMIC VICTORY CONDITION (Grail, Central Citadel, or Central Legendary Boss!) ===
+    /// <summary>
+    /// Independent Month-2 Dynamic Victory Condition (Grail, Central Citadel, or Legendary Boss) —
+    /// always honors opts.VictoryMode even when Random RPG Events are disabled!
+    /// </summary>
+    private void PopulateDynamicVictoryCondition(
+        H4Map map, H4TerrainLayer layer, H4GridGeometry geom, RmgTemplate tpl,
+        bool[,] occupied, bool[,] blocked, bool[,] roadMask, bool[,] isBorder,
+        List<(int X, int Y)> townCenters, RmgGenerationOptions opts, Random rng)
+    {
         if (opts.VictoryMode == DynamicVictoryMode.ClassicOnly)
             return;
+
+        bool ru = opts.Language == H4Language.Russian;
+        bool isEqui = opts.Profile == H4GameProfile.Equilibris351;
+        int size = geom.Size;
+        int half = size / 2;
+
+        ushort PickSafeArtifactId(int minTier, int maxTier)
+        {
+            var pool = H4ArtifactCatalog.All
+                .Where(a => (!a.IsEquilibrisOnly || isEqui) && a.Tier >= minTier && a.Tier <= maxTier && a.ArtifactId is not (124 or 166) && a.ArtifactId < 248 && (opts.AllowedArtifactIds == null || opts.AllowedArtifactIds.Contains(a.ArtifactId)))
+                .ToList();
+            if (pool.Count == 0) return 91; // Horseshoe fallback
+            return pool[rng.Next(pool.Count)].ArtifactId;
+        }
 
         bool guaranteedVc = opts.VictoryMode != DynamicVictoryMode.AutoSurprise;
         ushort vcDay = (ushort)(guaranteedVc ? rng.Next(28, 36) : rng.Next(28, 43));

@@ -144,9 +144,9 @@ public sealed partial class H4MapGenerator
                 StampMicroBiome(
                     map, layer, geom, occupied, blocked, roadMask,
                     spec, cx, cy, r: 8, borderGateColor: null,
-                    antiSteal: false, guardMult: 1.0, minArtTier: 2, maxArtTier: 4,
+                    antiSteal: false, guardMult: 1.0, artifactMult: 1.0, minArtTier: 2, maxArtTier: 4,
                     allowedArtifacts: null, enabledBuildings: null, isEquilibris: isEqui,
-                    rng, ref guards);
+                    experimentalSchoolSkills: false, rng: rng, guardsPlaced: ref guards);
             }
 
             H4AutoTiler.ApplyAll(layer, geom, rng, [(size / 2, size / 2)]);

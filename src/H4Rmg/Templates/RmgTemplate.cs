@@ -917,9 +917,23 @@ public static class RmgTemplates
             }
         }
 
-        // Connect PlayerStart zones to Center (and ring neighbors) unless Portal Arena or Island maps!
+        // Connect PlayerStart zones to Center (and ring neighbors) unless Island maps!
+        // For Portal Arena, add explicit IsPortal=true connections so every player has a guaranteed Two-Way Gateway to Center!
         bool seaSeparated = geography is GeographyMode.FourIslands or GeographyMode.Archipelago;
-        if (!isPortal && !seaSeparated)
+        if (isPortal)
+        {
+            for (int i = 1; i <= n; i++)
+            {
+                if (centerId.HasValue)
+                    tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = centerId.Value, GuardValue = 6500, HasRoad = false, IsPortal = true });
+                else if (n >= 2)
+                {
+                    int nextP = (i % n) + 1;
+                    tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = nextP, GuardValue = 6500, HasRoad = false, IsPortal = true });
+                }
+            }
+        }
+        else if (!seaSeparated)
         {
             for (int i = 1; i <= n; i++)
             {
