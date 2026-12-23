@@ -139,14 +139,15 @@ public sealed partial class H4MapGenerator
     /// Curated, SPARSE RPG Random Events (strictly ~8-12 total surprises per map so every discovery feels special!):
     /// 1) Pandora's Boxes (2-4 per map, 7 distinct outcomes: treasure, curse, artifact, ambush, gamble, hero level+HP, captive soldiers)
     /// 2) Living Decorations (at most 1 of each: Bone Ambush+Bomb, Gargoyle Column+Bomb, Burned Village Survivors, Farm Wolf Raid, Mystic Mushroom/Geyser Blessing)
-    /// 3) Dwarven Demolition Shortcut (1 per map: pay to detonate a blocking rock/mountain!)
-    /// 4) Roadside Encounters (2 per map: Hermit Artifact Gift, Highwaymen Toll, Ancient Altar of Power, Forgotten Stash)
-    /// 5) World Courier Timed Events (2 per map: 1 positive + 1 negative kingdom news for human players!)
+    /// 3) Organic Demolition / Bomb Events (0..2 per map, situational: guarded/gated mini-biome backdoor OR BFS-verified blocked mountain/forest pass!)
+    /// 4) Roadside Encounters (2 per map: Hermit Artifact Gift, Highwaymen Toll, Ancient Altar of Power, Assassin Ambush, Festival)
+    /// 5) World Courier Timed Event (1 per map for human players!)
     /// </summary>
     private void PopulateRandomEventsAndPandorasBoxes(
         H4Map map, H4TerrainLayer layer, H4GridGeometry geom, RmgTemplate tpl,
         bool[,] occupied, bool[,] blocked, bool[,] roadMask, bool[,] isBorder,
-        List<(int X, int Y)> townCenters, RmgGenerationOptions opts, Random rng)
+        List<(int X, int Y)> townCenters, List<PlacedMicroBiomeInfo> placedMicroBiomes,
+        RmgGenerationOptions opts, Random rng)
     {
         bool ru = opts.Language == H4Language.Russian;
         bool isEqui = opts.Profile == H4GameProfile.Equilibris351;
@@ -316,7 +317,7 @@ public sealed partial class H4MapGenerator
         }
 
         // Shuffle which living-decor encounters get tried first so every map feels fresh when targetDecor is 1..2!
-        var decorOrder = Enumerable.Range(0, 6).OrderBy(_ => rng.Next()).ToList();
+        var decorOrder = Enumerable.Range(0, 5).OrderBy(_ => rng.Next()).ToList();
         foreach (int dk in decorOrder)
         {
             if (decorPlaced >= targetDecor) break;
@@ -455,112 +456,6 @@ public sealed partial class H4MapGenerator
                 map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
                 return true;
             });
-                }
-            }
-            else
-            {
-                // (f) Dwarven Demolition Vault: builds a 100%-SEALED stone/mountain treasure pocket (no entrance!)
-                //     packed with artifacts & treasure chests, wires a MULTI-BOMB cluster (shared BombName!) across
-                //     the entire front rock wall, and places the Dwarven Sappers trigger right outside the cave-in!
-                //     Paying 2,000 Gold detonates ALL bombs simultaneously, blasting a wide walkable breach into the vault!
-                bool placedVault = false;
-                for (int tries = 0; tries < 220 && !placedVault; tries++)
-                {
-                    int vx = rng.Next(14, size - 14);
-                    int vy = rng.Next(14, size - 14);
-                    if (!geom.IsInsideWithMargin(vx, vy, 10)) continue;
-                    if (townCenters.Any(tc => (tc.X - vx) * (tc.X - vx) + (tc.Y - vy) * (tc.Y - vy) < 289)) continue;
-
-                    // Verify 13x13 footprint is clean dry land (no water, no road, no existing objects) + trigger outside
-                    bool areaOk = true;
-                    for (int dy = -6; dy <= 7 && areaOk; dy++)
-                    for (int dx = -6; dx <= 6 && areaOk; dx++)
-                    {
-                        int tx = vx + dx, ty = vy + dy;
-                        if (!geom.IsInsideWithMargin(tx, ty, 5) || occupied[tx, ty] || blocked[tx, ty] || roadMask[tx, ty] || isBorder[tx, ty])
-                            areaOk = false;
-                        else
-                        {
-                            var ter = geom.GetTile(layer, tx, ty).Terrain;
-                            if (ter is H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep)
-                                areaOk = false;
-                        }
-                    }
-                    if (!areaOk) continue;
-
-                    int trigX = vx, trigY = vy + 7;
-                    if (!CanPlaceTrigger(trigX, trigY)) continue;
-
-                    var vTer = geom.GetTile(layer, vx, vy).Terrain;
-                    BiomeDecorKind wallRock = vTer switch
-                    {
-                        H4Terrain.Snow or H4Terrain.Ice => BiomeDecorKind.SnowRocks,
-                        H4Terrain.VolcanicHot or H4Terrain.VolcanicCool or H4Terrain.ScorchedEarth => BiomeDecorKind.LavaRocks,
-                        H4Terrain.SandDesert or H4Terrain.SandBeach => BiomeDecorKind.SandRocks,
-                        H4Terrain.SwampDeep or H4Terrain.SwampShallow => BiomeDecorKind.SwampRocks,
-                        _ => BiomeDecorKind.RoughRocks
-                    };
-
-                    string evName = $"DwarvenSappers #{eventSeq++}";
-                    string bombName = $"SecretVaultBlast_{eventSeq}";
-
-                    // 1) Build 100%-sealed 2-tile-thick rock wall ring (radius 4..5) with ZERO gaps!
-                    //    Every rock on the south breach (dx in -1..1, dy > 0) gets a paired H4BombObject with the SAME bombName!
-                    int bombsPlaced = 0;
-                    for (int dy = -5; dy <= 5; dy++)
-                    for (int dx = -5; dx <= 5; dx++)
-                    {
-                        double d = Math.Sqrt(dx * dx + dy * dy);
-                        if (d < 3.4 || d > 5.4) continue;
-                        int wx = vx + dx, wy = vy + dy;
-                        map.Objects.Add(H4BiomeRegistry.InstantiateDecor(wallRock, rng, wx, wy));
-                        occupied[wx, wy] = true;
-                        blocked[wx, wy] = true;
-
-                        if (dy > 0 && Math.Abs(dx) <= 1)
-                        {
-                            map.Objects.Add(new H4BombObject { X = wx, Y = wy, Z = 0, BombName = bombName });
-                            bombsPlaced++;
-                        }
-                    }
-                    if (bombsPlaced == 0) continue;
-
-                    // 2) Stock the sealed vault interior with high-value treasure (2 Lore Artifacts + 3 Resource/Chest piles!)
-                    map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(vTer, null, 2, 4, opts.AllowedArtifactIds, rng, vx - 1, vy - 1, z: 0, isEquilibris: isEqui));
-                    map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(vTer, null, 1, 3, opts.AllowedArtifactIds, rng, vx + 1, vy - 1, z: 0, isEquilibris: isEqui));
-                    var chestBp = H4ObjectCatalog.ClusterPickups.First(b => b.Name == "Treasure Chest");
-                    var goldBp = H4ObjectCatalog.ClusterPickups.First(b => b.Name == "Gold Pile");
-                    var gemsBp = H4ObjectCatalog.ClusterPickups.FirstOrDefault(b => b.Name == "Gems Pile") ?? goldBp;
-                    map.Objects.Add(H4ObjectCatalog.Instantiate(chestBp, vx, vy));
-                    map.Objects.Add(H4ObjectCatalog.Instantiate(goldBp, vx - 1, vy + 1));
-                    map.Objects.Add(H4ObjectCatalog.Instantiate(gemsBp, vx + 1, vy + 1));
-                    MarkRect(occupied, size, vx - 3, vy - 3, vx + 3, vy + 3);
-
-                    // 3) Place Dwarven Sappers demolition trigger right in front of the sealed rock wall!
-                    map.PlacedEvents.Add(new H4PlacedEvent
-                    {
-                        Name = evName,
-                        Message = "",
-                        Script = new H4ActSeq([
-                            new H4ActAsk(
-                                ru ? "Гномы-подрывники заметили завал, скрывающий запечатанную сокровищницу с артефактами! За 2000 золота они заложат серию зарядов и снесут всю стену разом. Нанять их?"
-                                   : "Dwarven sappers spotted a cave-in sealing a hidden treasure vault! For 2,000 Gold they will wire a chain of charges and blast the entire wall open. Hire them?",
-                                YesAction: new H4ActIf(
-                                    new H4CondMaterialsGte(0, 2000),
-                                    new H4ActSeq([
-                                        new H4ActTakeMaterial(Gold: 2000),
-                                        new H4ActDetonate(bombName),
-                                        new H4ActText(ru ? "БАБАХ!! Серия зарядов разносит каменный завал в щепки — проход в запечатанную сокровищницу открыт!"
-                                                         : "KABOOM!! The chain of charges shatters the entire rock barrier — the secret treasure vault is wide open!"),
-                                        new H4ActRemEvent()
-                                    ]),
-                                    new H4ActText(ru ? "Гномы разводят руками: «Без 2000 золота порох не тратим!»" : "The dwarves shrug: 'No 2,000 Gold, no blasting powder!'")),
-                                NoAction: new H4ActNoOp())
-                        ])
-                    });
-                    map.Objects.Add(new H4EventTriggerObject { X = trigX, Y = trigY, Z = 0, EventName = evName });
-                    occupied[trigX, trigY] = true;
-                    placedVault = true;
                 }
             }
         }
@@ -754,66 +649,10 @@ public sealed partial class H4MapGenerator
             }
         }
 
-        // === 3c. TIMED CENTER OPENING & WORLD COURIER (optional via EnableCourierAndTimedPass!) ===
+        // === 3c. ORGANIC DEMOLITION SHORTCUTS (0..2 situational events per map, NEVER fake rock circles!) & WORLD COURIER ===
         if (evOpts.EnableCourierAndTimedPass)
         {
-            // Target a REAL zone-border mountain/forest ridge near the map center, and wire a MULTI-BOMB cluster
-            // (all sharing BombName = "CenterPassBomb") across a 3-tile radius so the quake blasts open a true wide pass!
-            var borderObstacles = map.Objects.OfType<H4AlignedObject>()
-                .Where(o => o.Z == 0 && o.TypeName == "decorative" && o.SubTypeName is "mountain" or "rock" or "tree" or "ice"
-                            && geom.IsInside(o.X, o.Y) && isBorder[o.X, o.Y])
-                .OrderBy(o => (o.X - half) * (o.X - half) + (o.Y - half) * (o.Y - half))
-                .ToList();
-            var anchor = borderObstacles.FirstOrDefault()
-                ?? map.Objects.OfType<H4AlignedObject>()
-                    .Where(o => o.Z == 0 && o.TypeName == "decorative" && o.SubTypeName is "rock" or "mountain" or "ice")
-                    .OrderBy(o => (o.X - half) * (o.X - half) + (o.Y - half) * (o.Y - half))
-                    .FirstOrDefault();
-            if (anchor != null)
-            {
-                string passBomb = "CenterPassBomb";
-                var breachCells = new HashSet<(int X, int Y)>();
-                foreach (var obs in map.Objects.OfType<H4AlignedObject>())
-                {
-                    if (obs.Z != 0 || obs.TypeName != "decorative") continue;
-                    if (obs.SubTypeName is not ("mountain" or "rock" or "tree" or "ice" or "shrub")) continue;
-                    if ((obs.X - anchor.X) * (obs.X - anchor.X) + (obs.Y - anchor.Y) * (obs.Y - anchor.Y) <= 10)
-                        breachCells.Add((obs.X, obs.Y));
-                }
-                // Seal any tiny 1-tile walkable gap inside the border breach with a rock plug so the pass is truly blocked until Day 18-25!
-                for (int dy = -2; dy <= 2; dy++)
-                for (int dx = -2; dx <= 2; dx++)
-                {
-                    int px = anchor.X + dx, py = anchor.Y + dy;
-                    if (dx * dx + dy * dy > 5 || !geom.IsInsideWithMargin(px, py, 5)) continue;
-                    if (!isBorder[px, py] || blocked[px, py] || occupied[px, py] || roadMask[px, py]) continue;
-                    var pt = geom.GetTile(layer, px, py).Terrain;
-                    if (pt is H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep) continue;
-                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(BiomeDecorKind.RoughRocks, rng, px, py, z: 0, terrain: pt));
-                    blocked[px, py] = true;
-                    occupied[px, py] = true;
-                    breachCells.Add((px, py));
-                }
-                if (breachCells.Count == 0) breachCells.Add((anchor.X, anchor.Y));
-                foreach (var (bx, by) in breachCells)
-                    map.Objects.Add(new H4BombObject { X = bx, Y = by, Z = 0, BombName = passBomb });
-
-                map.TimedEvents.Add(new H4MapTimedEvent
-                {
-                    Name = "CenterPassOpened",
-                    Message = "",
-                    FirstDay = (ushort)rng.Next(18, 26),
-                    RepeatInterval = 0,
-                    PlayerMask = 0x3F,
-                    HumanAiFlags = 0x01,
-                    Script = new H4ActSeq([
-                        new H4ActDetonate(passBomb),
-                        new H4ActText(ru
-                            ? "Землетрясение в центре континента! Целый участок горного хребта рухнул, пробив широкий проход между областями!"
-                            : "An earthquake shakes the heart of the realm! A whole section of the mountain ridge collapses, blasting open a wide new pass between zones!")
-                    ])
-                });
-            }
+            PlaceOrganicDemolitionEvents(map, layer, geom, occupied, blocked, roadMask, isBorder, townCenters, placedMicroBiomes, triggerSpots, ref eventSeq, ru, rng);
 
             H4MapTimedEvent[] courierPool =
             [
@@ -1185,6 +1024,396 @@ public sealed partial class H4MapGenerator
                 if (obj is H4TownObject t) t.EnteredEvent = grailInstallScript;
                 else if (obj is H4RandomTownObject rt) rt.EnteredEvent = grailInstallScript;
             }
+        }
+    }
+
+    /// <summary>
+    /// Organic, situational Demolition / Bomb Events (0..2 per map, NEVER fake standalone rock circles!):
+    /// (A) Guarded / Keymaster-Gated Mini-Biome Backdoor (~65% chance when a qualifying walled mini-biome exists):
+    ///     Dwarven Sappers outside the solid back wall offer to blast a secret entrance straight into the vault.
+    /// (B) Genuine Blocked Pass / Obstacle Barrier (~50% chance ONLY if BFS confirms >=31-tile detour or full block
+    ///     across 2..4 real generated mountains/rocks/trees — e.g. with high obstacle sliders!):
+    ///     Opened by either a Timed Earthquake or Dwarven Sappers dialog.
+    /// </summary>
+    private static void PlaceOrganicDemolitionEvents(
+        H4Map map, H4TerrainLayer layer, H4GridGeometry geom,
+        bool[,] occupied, bool[,] blocked, bool[,] roadMask, bool[,] isBorder,
+        List<(int X, int Y)> townCenters, List<PlacedMicroBiomeInfo> placedMicroBiomes,
+        List<(int X, int Y)> triggerSpots, ref int eventSeq, bool ru, Random rng)
+    {
+        int size = geom.Size;
+        var blastableCells = new HashSet<(int X, int Y)>();
+        foreach (var o in map.Objects)
+        {
+            if (o.Z != 0 || o is not H4AlignedObject ao || ao.TypeName != "decorative") continue;
+            if (ao.SubTypeName is "mountain" or "rock" or "tree" or "wall" or "ice" or "shrub")
+                blastableCells.Add((ao.X, ao.Y));
+        }
+        if (blastableCells.Count == 0) return;
+
+        bool IsDryWalkable(int x, int y)
+        {
+            if (!geom.IsInsideWithMargin(x, y, 5) || blocked[x, y]) return false;
+            var t = geom.GetTile(layer, x, y).Terrain;
+            return t is not (H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver);
+        }
+
+        int CountOpenNeighbors(int x, int y)
+        {
+            int c = 0;
+            foreach (var (dx, dy) in H4GridGeometry.Dirs8)
+                if (IsDryWalkable(x + dx, y + dy)) c++;
+            return c;
+        }
+
+        // Bounded BFS returning shortest dry-walkable step count <= maxSteps, or -1 if unreachable/longer detour
+        int BoundedWalkDist(int sx, int sy, int tx, int ty, int maxSteps, Func<int, int, bool>? extraBlocked = null)
+        {
+            if (sx == tx && sy == ty) return 0;
+            var dist = new Dictionary<(int, int), int>(256) { [(sx, sy)] = 0 };
+            var q = new Queue<(int X, int Y)>();
+            q.Enqueue((sx, sy));
+            while (q.Count > 0)
+            {
+                var (x, y) = q.Dequeue();
+                int d = dist[(x, y)];
+                if (d >= maxSteps) continue;
+                foreach (var (dx, dy) in H4GridGeometry.Dirs8)
+                {
+                    int nx = x + dx, ny = y + dy;
+                    if (!IsDryWalkable(nx, ny)) continue;
+                    if (extraBlocked != null && extraBlocked(nx, ny)) continue;
+                    if (nx == tx && ny == ty) return d + 1;
+                    if (!dist.ContainsKey((nx, ny)))
+                    {
+                        dist[(nx, ny)] = d + 1;
+                        q.Enqueue((nx, ny));
+                    }
+                }
+            }
+            return -1;
+        }
+
+        int eventsPlaced = 0;
+        var usedBombs = new HashSet<(int X, int Y)>();
+
+        // === (A) MINI-BIOME BACKDOOR (~65% chance if a qualifying walled guarded/gated mini-biome exists) ===
+        if (placedMicroBiomes.Count > 0 && rng.NextDouble() < 0.65)
+        {
+            (int Dx, int Dy)[] sectorDirs = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+            var candidates = placedMicroBiomes
+                .Where(m => m.IsWalled && (m.HasGate || m.GuardValue >= 5000))
+                .OrderByDescending(m => m.HasGate ? 1 : 0)
+                .ThenBy(_ => rng.Next())
+                .ToList();
+
+            foreach (var mb in candidates)
+            {
+                var (fdx, fdy) = sectorDirs[mb.EntrySector];
+                int[] trySectors = [(mb.EntrySector + 2) % 4, (mb.EntrySector + 1) % 4, (mb.EntrySector + 3) % 4];
+                bool placedBackdoor = false;
+
+                foreach (int trySec in trySectors)
+                {
+                    if (placedBackdoor) break;
+                    var (dx, dy) = sectorDirs[trySec];
+                    var (px, py) = (-dy, dx); // perpendicular axis for a clean 2-tile wide breach
+
+                    foreach (int lane in new[] { 0, -1, 1 })
+                    {
+                        (int X, int Y)? insideTile = null;
+                        (int X, int Y)? outsideTile = null;
+                        var wallLine = new List<(int X, int Y)>();
+
+                        int maxRay = mb.R + 10;
+                        for (int d = 1; d <= maxRay; d++)
+                        {
+                            int rx = mb.X + dx * d + px * lane;
+                            int ry = mb.Y + dy * d + py * lane;
+                            if (!geom.IsInsideWithMargin(rx, ry, 5)) break;
+
+                            if (wallLine.Count == 0)
+                            {
+                                if (IsDryWalkable(rx, ry))
+                                    insideTile = (rx, ry);
+                                else if (blocked[rx, ry] && blastableCells.Contains((rx, ry)))
+                                    wallLine.Add((rx, ry));
+                            }
+                            else if (outsideTile == null)
+                            {
+                                if (blocked[rx, ry])
+                                {
+                                    wallLine.Add((rx, ry));
+                                    if (wallLine.Count > 5) break;
+                                }
+                                else if (IsDryWalkable(rx, ry) && !roadMask[rx, ry])
+                                {
+                                    outsideTile = (rx, ry);
+                                    break;
+                                }
+                                else break;
+                            }
+                        }
+
+                        if (insideTile is not { } inP || outsideTile is not { } outP || wallLine.Count is < 1 or > 5)
+                            continue;
+                        if (CountOpenNeighbors(outP.X, outP.Y) < 3) continue;
+                        if (townCenters.Any(tc => (tc.X - outP.X) * (tc.X - outP.X) + (tc.Y - outP.Y) * (tc.Y - outP.Y) < 100))
+                            continue;
+
+                        // Seal the mini-biome's front entrance (guarded by Front Guard / Border Gate) during BFS
+                        // to verify the wall is 100% solid with ZERO accidental gaps!
+                        bool IsFrontEntrance(int x, int y)
+                        {
+                            int relX = x - mb.X, relY = y - mb.Y;
+                            int alongFront = relX * fdx + relY * fdy;
+                            int perpFront = Math.Abs(relX * (-fdy) + relY * fdx);
+                            return alongFront >= Math.Max(2, mb.R - 3) && alongFront <= (int)Math.Ceiling(mb.R * 1.6) + 3 && perpFront <= 4;
+                        }
+                        if (BoundedWalkDist(outP.X, outP.Y, inP.X, inP.Y, maxSteps: 26, extraBlocked: IsFrontEntrance) >= 0)
+                            continue;
+
+                        // Collect every real decorative obstacle along the breach (width +/-2 perpendicular to catch 2x2 mountain anchors!)
+                        var breachSet = new HashSet<(int X, int Y)>();
+                        foreach (var (wx, wy) in wallLine)
+                        {
+                            for (int dw = -1; dw <= 1; dw++)
+                            for (int w = -1; w <= 1; w++)
+                            {
+                                int bx = wx + dx * dw + px * w, by = wy + dy * dw + py * w;
+                                if (blastableCells.Contains((bx, by)))
+                                    breachSet.Add((bx, by));
+                            }
+                        }
+                        if (breachSet.Count < 1 || breachSet.Overlaps(usedBombs)) continue;
+
+                        string evName = $"BackdoorSappers #{eventSeq++}";
+                        string bombName = $"BackdoorBlast_{eventSeq}";
+                        foreach (var (bx, by) in breachSet)
+                        {
+                            map.Objects.Add(new H4BombObject { X = bx, Y = by, Z = 0, BombName = bombName });
+                            usedBombs.Add((bx, by));
+                        }
+
+                        int cost = mb.HasGate ? 2200 : 1600;
+                        map.PlacedEvents.Add(new H4PlacedEvent
+                        {
+                            Name = evName,
+                            Message = "",
+                            Script = new H4ActSeq([
+                                new H4ActAsk(
+                                    ru ? $"Гномы-подрывники разведали чёрный ход в охраняемую область «{mb.Name}»! За {cost} золота они подорвут стену, чтобы вы смогли пробраться в обход стражи. Нанять их?"
+                                       : $"Dwarven sappers found a weak spot in the wall of '{mb.Name}'! For {cost:N0} Gold they will blast a secret backdoor past the front guard. Hire them?",
+                                    YesAction: new H4ActIf(
+                                        new H4CondMaterialsGte(0, cost),
+                                        new H4ActSeq([
+                                            new H4ActTakeMaterial(Gold: cost),
+                                            new H4ActDetonate(bombName),
+                                            new H4ActText(ru
+                                                ? "БАБАХ!! Заряды разнесли стену — открылся тайный чёрный ход прямо в сокровищницу!"
+                                                : "KABOOM!! The charges shatter the wall — a secret backdoor into the vault is wide open!"),
+                                            new H4ActRemEvent()
+                                        ]),
+                                        new H4ActText(ru
+                                            ? $"Гномы качают головой: «Нужно {cost} золота, порох нынче дорог!»"
+                                            : $"The dwarves shake their heads: 'We need {cost:N0} Gold — blasting powder isn't cheap!'")),
+                                    NoAction: new H4ActNoOp())
+                            ])
+                        });
+                        map.Objects.Add(new H4EventTriggerObject { X = outP.X, Y = outP.Y, Z = 0, EventName = evName });
+                        occupied[outP.X, outP.Y] = true;
+                        triggerSpots.Add(outP);
+                        eventsPlaced++;
+                        placedBackdoor = true;
+                        break;
+                    }
+                }
+                if (placedBackdoor) break;
+            }
+        }
+
+        // === (B) REAL BLOCKED-PASS / OBSTACLE BARRIER SHORTCUT (~50% chance ONLY if BFS finds a true >=21-step barrier!) ===
+        if (eventsPlaced < 2 && rng.NextDouble() < 0.50)
+        {
+            var probePool = blastableCells
+                .Where(p => geom.IsInsideWithMargin(p.X, p.Y, 9)
+                         && !usedBombs.Contains(p)
+                         && !townCenters.Any(tc => (tc.X - p.X) * (tc.X - p.X) + (tc.Y - p.Y) * (tc.Y - p.Y) < 196))
+                .OrderByDescending(p => isBorder[p.X, p.Y] ? 1 : 0)
+                .ThenBy(_ => rng.Next())
+                .Take(220)
+                .ToList();
+
+            (int Dx, int Dy)[] axes = [(1, 0), (0, 1), (1, 1), (1, -1)];
+            foreach (var anchor in probePool)
+            {
+                bool foundPass = false;
+                foreach (var (dx, dy) in axes)
+                {
+                    var (px, py) = (-dy, dx);
+                    // Walk backwards to find dry walkable side A
+                    (int X, int Y)? sideA = null;
+                    for (int s = 1; s <= 5; s++)
+                    {
+                        int ax = anchor.X - dx * s, ay = anchor.Y - dy * s;
+                        if (IsDryWalkable(ax, ay)) { sideA = (ax, ay); break; }
+                        if (!geom.IsInside(ax, ay) || !blocked[ax, ay]) break;
+                    }
+                    // Walk forwards to find dry walkable side B
+                    (int X, int Y)? sideB = null;
+                    for (int s = 1; s <= 5; s++)
+                    {
+                        int bx = anchor.X + dx * s, by = anchor.Y + dy * s;
+                        if (IsDryWalkable(bx, by)) { sideB = (bx, by); break; }
+                        if (!geom.IsInside(bx, by) || !blocked[bx, by]) break;
+                    }
+                    if (sideA is not { } a || sideB is not { } b) continue;
+
+                    int stepsBetween = Math.Max(Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y)) - 1;
+                    if (stepsBetween is < 1 or > 5) continue;
+                    if (CountOpenNeighbors(a.X, a.Y) < 4 || CountOpenNeighbors(b.X, b.Y) < 4) continue;
+
+                    // Collect all blastable obstacles inside the barrier footprint (including +/-2 around centerline for 2x2 mountain anchors)
+                    var breachSet = new HashSet<(int X, int Y)>();
+                    for (int s = 0; s <= stepsBetween + 1; s++)
+                    {
+                        int wx = a.X + dx * s, wy = a.Y + dy * s;
+                        for (int oy = -2; oy <= 2; oy++)
+                        for (int ox = -2; ox <= 2; ox++)
+                        {
+                            int nwx = wx + ox, nwy = wy + oy;
+                            if (blastableCells.Contains((nwx, nwy)))
+                                breachSet.Add((nwx, nwy));
+                        }
+                    }
+                    if (breachSet.Count < 1 || breachSet.Overlaps(usedBombs)) continue;
+
+                    // CRITICAL CHECK: confirm A and B are truly blocked from each other (detour >= 21 steps or unreachable!)
+                    if (BoundedWalkDist(a.X, a.Y, b.X, b.Y, maxSteps: 20) >= 0) continue;
+
+                    string bombName = $"BlockedPassBlast_{eventSeq++}";
+                    foreach (var (bx, by) in breachSet)
+                    {
+                        map.Objects.Add(new H4BombObject { X = bx, Y = by, Z = 0, BombName = bombName });
+                        usedBombs.Add((bx, by));
+                    }
+
+                    bool useQuake = rng.NextDouble() < 0.50 || roadMask[a.X, a.Y];
+                    if (useQuake)
+                    {
+                        map.TimedEvents.Add(new H4MapTimedEvent
+                        {
+                            Name = $"NaturalPassOpened_{eventSeq}",
+                            Message = "",
+                            FirstDay = (ushort)rng.Next(18, 26),
+                            RepeatInterval = 0,
+                            PlayerMask = 0x3F,
+                            HumanAiFlags = 0x01,
+                            Script = new H4ActSeq([
+                                new H4ActDetonate(bombName),
+                                new H4ActText(ru
+                                    ? "Землетрясение сотрясло окрестности! Естественный завал обрушился, открыв новый короткий проход между областями!"
+                                    : "An earthquake shakes the realm! A natural barrier collapses, opening a brand-new shortcut pass between regions!")
+                            ])
+                        });
+                    }
+                    else
+                    {
+                        string evName = $"PassSappers #{eventSeq++}";
+                        map.PlacedEvents.Add(new H4PlacedEvent
+                        {
+                            Name = evName,
+                            Message = "",
+                            Script = new H4ActSeq([
+                                new H4ActAsk(
+                                    ru ? "Проход наглухо перекрыт завалом, но гномы-сапёры готовы расчистить здесь короткий путь за 1500 золота. Оплатить взрывные работы?"
+                                       : "The pass ahead is completely blocked, but dwarven sappers offer to blast a shortcut through the barrier for 1,500 Gold. Pay them?",
+                                    YesAction: new H4ActIf(
+                                        new H4CondMaterialsGte(0, 1500),
+                                        new H4ActSeq([
+                                            new H4ActTakeMaterial(Gold: 1500),
+                                            new H4ActDetonate(bombName),
+                                            new H4ActText(ru
+                                                ? "Заряды сработали чисто — завал расчищен, и перед вами открылся короткий путь!"
+                                                : "Clean blast — the barrier crumbles and a direct shortcut opens before your army!"),
+                                            new H4ActRemEvent()
+                                        ]),
+                                        new H4ActText(ru
+                                            ? "Гномы хмурятся: «Без 1500 золота за дело не возьмёмся!»"
+                                            : "The dwarves frown: 'No 1,500 Gold, no blasting!'")),
+                                    NoAction: new H4ActNoOp())
+                            ])
+                        });
+                        map.Objects.Add(new H4EventTriggerObject { X = a.X, Y = a.Y, Z = 0, EventName = evName });
+                        occupied[a.X, a.Y] = true;
+                        triggerSpots.Add(a);
+                    }
+
+                    eventsPlaced++;
+                    foundPass = true;
+                    break;
+                }
+                if (foundPass) break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Living World Events ("Month / Week of ...") — 2..3 atmospheric realm-wide timed events on Month 2-3
+    /// (human players only, HumanAiFlags = 0x01) with tangible resource/economy effects.
+    /// </summary>
+    private static void PopulateWorldWeekEvents(H4Map map, RmgGenerationOptions opts, Random rng)
+    {
+        bool ru = opts.Language == H4Language.Russian;
+        (string Name, string MsgRu, string MsgEn, int Gold, int Wood, int Ore, int Merc, int Sulf, int Crys, int Gems)[] pool =
+        [
+            ("WorldWeek_GoldRush",
+             "Неделя Золотой Лихорадки! Старатели открыли богатые жилы по всему королевству (+2500 золота).",
+             "Week of the Gold Rush! Prospectors strike rich veins across the realm (+2,500 Gold).",
+             2500, 0, 0, 0, 0, 0, 0),
+            ("WorldWeek_RichHarvest",
+             "Неделя Богатого Урожая! Лесопилки и рудники работают без перебоев (+8 дерева, +8 руды, +1000 золота).",
+             "Week of the Rich Harvest! Lumber mills and quarries boom across the land (+8 Wood, +8 Ore, +1,000 Gold).",
+             1000, 8, 8, 0, 0, 0, 0),
+            ("WorldWeek_ArcaneSurge",
+             "Неделя Алхимического Прилива! Магические потоки наполняют сокровищницы (+5 ртути, +5 серы, +5 кристаллов, +5 самоцветов).",
+             "Week of Arcane Convergence! Leylines surge across the realm (+5 Mercury, +5 Sulfur, +5 Crystal, +5 Gems).",
+             0, 0, 0, 5, 5, 5, 5),
+            ("WorldWeek_GreatCaravan",
+             "Месяц Великого Каравана! Заморские купцы щедро платят пошлины (+2000 золота, +4 кристалла, +4 самоцвета).",
+             "Month of the Great Caravan! Distant merchants pay rich tariffs (+2,000 Gold, +4 Crystal, +4 Gems).",
+             2000, 0, 0, 0, 0, 4, 4),
+            ("WorldWeek_CrownTax",
+             "Неделя Королевской Подати! Экстренные сборы на строительство укреплений (-1200 золота, но +7 дерева и +7 руды).",
+             "Week of the Crown Tax! Emergency fortification levies (-1,200 Gold, but +7 Wood and +7 Ore).",
+             -1200, 7, 7, 0, 0, 0, 0),
+            ("WorldWeek_DarkEclipse",
+             "Месяц Затмения! Тревожные знамения пугают купцов (-800 золота), но алхимики собирают редкую эссенцию (+6 серы, +6 ртути).",
+             "Month of the Dark Eclipse! Omens rattle trade (-800 Gold), yet alchemists harvest rare essence (+6 Sulfur, +6 Mercury).",
+             -800, 0, 0, 6, 6, 0, 0)
+        ];
+
+        var picked = pool.OrderBy(_ => rng.Next()).Take(3).ToList();
+        ushort[] days = [(ushort)rng.Next(29, 34), (ushort)rng.Next(43, 50), (ushort)rng.Next(57, 65)];
+        for (int i = 0; i < picked.Count; i++)
+        {
+            var e = picked[i];
+            map.TimedEvents.Add(new H4MapTimedEvent
+            {
+                Name = e.Name,
+                Message = ru ? e.MsgRu : e.MsgEn,
+                FirstDay = days[i],
+                RepeatInterval = 0,
+                PlayerMask = 0x3F,
+                HumanAiFlags = 0x01,
+                Gold = e.Gold,
+                Wood = e.Wood,
+                Ore = e.Ore,
+                Mercury = e.Merc,
+                Sulfur = e.Sulf,
+                Crystal = e.Crys,
+                Gems = e.Gems
+            });
         }
     }
 }

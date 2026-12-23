@@ -10,7 +10,8 @@ public sealed record BalanceOptions(
     bool MirrorNeutralTowns = true,
     bool BalanceMicroBiomes = true,
     bool BalancePowerUps = true,
-    bool BalanceArtifactsAndResources = true
+    bool BalanceArtifactsAndResources = true,
+    bool BanImbaSpells = true
 );
 
 public sealed record StarterGuarantees(
@@ -93,7 +94,21 @@ public sealed record RmgGenerationOptions(
     DynamicVictoryMode VictoryMode = DynamicVictoryMode.AutoSurprise,
     UndergroundStyle UndergroundStyle = UndergroundStyle.BranchingLabyrinth,
     RandomEventOptions? RandomEvents = null,
-    CustomAllianceConfig? Alliances = null
+    CustomAllianceConfig? Alliances = null,
+    bool EnableBossHeroes = true,
+    bool EnableWorldWeeks = true
+);
+
+public sealed record PlacedMicroBiomeInfo(
+    int X,
+    int Y,
+    int R,
+    int ZoneId,
+    int EntrySector,
+    bool HasGate,
+    int GuardValue,
+    bool IsWalled,
+    string Name
 );
 
 public sealed record RmgGenerationResult(
@@ -105,7 +120,8 @@ public sealed record RmgGenerationResult(
     int GuardsPlaced,
     int ReachableTowns,
     int QualityScore = 100,
-    int PassesEvaluated = 1
+    int PassesEvaluated = 1,
+    IReadOnlyList<PlacedMicroBiomeInfo>? MicroBiomes = null
 );
 
 public sealed partial class H4MapGenerator
@@ -176,7 +192,13 @@ public sealed partial class H4MapGenerator
         if (opts.WanderingArmies) descFlags.Add(isRuDesc ? "Бродячие" : "Wandering");
         if (opts.PirateShips) descFlags.Add(isRuDesc ? "Пираты/Чудища" : "Pirates/Monsters");
         if (opts.ExperimentalSchoolSkills) descFlags.Add(isRuDesc ? "Академии (бета)" : "Exp. Academies (beta)");
-        if (opts.Balance?.EnforceBalance == true) descFlags.Add(isRuDesc ? "Баланс" : "Balanced");
+        if (opts.Balance?.EnforceBalance == true)
+        {
+            descFlags.Add(isRuDesc ? "Баланс (PvP)" : "Balanced (PvP)");
+            if (opts.Balance.BanImbaSpells) descFlags.Add(isRuDesc ? "Без имба-закл." : "No Imba Spells");
+        }
+        if (opts.EnableBossHeroes) descFlags.Add(isRuDesc ? "Герои-боссы" : "Boss Heroes");
+        if (opts.EnableWorldWeeks) descFlags.Add(isRuDesc ? "Мировые недели" : "World Weeks");
         if (opts.EnableAiBoostScripts) descFlags.Add(isRuDesc ? "ИИ-буст" : "AI Boost");
         if (opts.EnableArtifactBuyerShop) descFlags.Add(isRuDesc ? "Скупщик" : "Art Shop");
         if (opts.EnableRandomEvents) descFlags.Add(isRuDesc ? $"RPG-события ({vcTag})" : $"RPG Events ({vcTag})");
@@ -230,6 +252,10 @@ public sealed partial class H4MapGenerator
             }
             map.CustomArtifactMask = mask;
         }
+
+        // Apply Competitive Multiplayer Spell Ban bitmask when Balance + BanImbaSpells are active
+        if (opts.Balance is { EnforceBalance: true, BanImbaSpells: true })
+            map.CustomSpellMask = H4ObjectCatalog.BuildMultiplayerSpellMask();
 
         var layer = map.Layers[0];
 
@@ -1880,6 +1906,7 @@ public sealed partial class H4MapGenerator
         }
 
         // 8b. Stamp UNIQUE WALLED MINI-BIOMES & FOREST MAZES *BEFORE* random clutter so they ALWAYS claim prime landmark space!
+        var placedMicroInfos = new List<PlacedMicroBiomeInfo>();
         if (opts.MicroBiomeCount > 0)
         {
             var activeMicro = opts.EnabledMicroBiomeIds != null
@@ -2010,7 +2037,11 @@ public sealed partial class H4MapGenerator
                 }
 
                 var prog = GetDistanceProgression(mc.X, mc.Y, targetZone.Type);
-                StampMicroBiome(map, layer, geom, occupied, blocked, roadMask, spec, mc.X, mc.Y, r, keyColor, antiSteal, opts.GuardMultiplier * prog.GuardScale, opts.ArtifactMultiplier, prog.MinArtTier, prog.MaxArtTier, opts.AllowedArtifactIds, opts.EnabledBuildings, isEquiProfile, opts.ExperimentalSchoolSkills, rng, ref guardsPlaced);
+                int usedEntry = StampMicroBiome(map, layer, geom, occupied, blocked, roadMask, spec, mc.X, mc.Y, r, keyColor, antiSteal, opts.GuardMultiplier * prog.GuardScale, opts.ArtifactMultiplier, prog.MinArtTier, prog.MaxArtTier, opts.AllowedArtifactIds, opts.EnabledBuildings, isEquiProfile, opts.ExperimentalSchoolSkills, rng, ref guardsPlaced);
+                bool isWalledSpec = spec.Style is not (MicroBiomeStyle.OpenScenic or MicroBiomeStyle.DensePassableWoods);
+                placedMicroInfos.Add(new PlacedMicroBiomeInfo(
+                    mc.X, mc.Y, r, actualZoneId, usedEntry, keyColor.HasValue,
+                    spec.GuardValue, isWalledSpec, spec.Name));
                 placedMicro++;
             }
 
@@ -2820,6 +2851,71 @@ public sealed partial class H4MapGenerator
             }
         }
 
+        // 9b0. Neutral Hero-Bosses guarding Treasure Vault caches (1 on Small, up to 2 on Medium/Large/XL!)
+        if (opts.EnableBossHeroes)
+        {
+            int bossTarget = size >= 152 ? 2 : 1;
+            int bossesPlaced = 0;
+            var bossZones = tpl.Zones
+                .Where(z => z.Type == ZoneType.Treasure)
+                .Concat(tpl.Zones.Where(z => z.Type == ZoneType.Neutral).OrderBy(_ => rng.Next()))
+                .ToList();
+            if (bossZones.Count == 0) bossZones = tpl.Zones.ToList();
+
+            var chestBpBoss = H4ObjectCatalog.ClusterPickups.First(b => b.Name == "Treasure Chest");
+            foreach (var bz in bossZones)
+            {
+                if (bossesPlaced >= bossTarget) break;
+                var bzc = zoneCenters[bz.Id];
+                var bCells = zoneCells[bz.Id];
+                bool foundSpot = TryFindZoneCellSpot(geom, bCells, occupied, blocked, roadMask, isBorder, bzc.X, bzc.Y, 8, 3, 3, pad: 0, rng, out var bSpot)
+                    || TryFindZoneCellSpot(geom, bCells, occupied, blocked, roadMask, isBorder, bzc.X, bzc.Y, 6, 1, 1, pad: 0, rng, out bSpot);
+                if (!foundSpot)
+                {
+                    foreach (var cell in bCells.OrderBy(_ => rng.Next()))
+                    {
+                        if (!geom.IsInsideWithMargin(cell.X, cell.Y, 6) || occupied[cell.X, cell.Y] || blocked[cell.X, cell.Y] || roadMask[cell.X, cell.Y] || isBorder[cell.X, cell.Y])
+                            continue;
+                        var ct = geom.GetTile(layer, cell.X, cell.Y).Terrain;
+                        if (ct is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
+                        bSpot = cell;
+                        foundSpot = true;
+                        break;
+                    }
+                }
+                if (!foundSpot) continue;
+
+                int bx = bSpot.X, by = bSpot.Y;
+                var bTer = geom.GetTile(layer, bx, by).Terrain;
+                int bossLvl = bz.Type == ZoneType.Treasure
+                    ? (size >= 228 ? rng.Next(14, 19) : rng.Next(10, 15))
+                    : (size >= 228 ? rng.Next(10, 14) : rng.Next(8, 12));
+
+                var bossHero = H4ObjectCatalog.CreateNeutralBossHero(
+                    _db, rng, bx, by, 0, bossLvl, opts.GuardMultiplier, bTer,
+                    opts.AllowedArtifactIds, isEquiProfile, opts.ArtifactMultiplier, isRuDesc);
+                map.Objects.Add(bossHero);
+                occupied[bx, by] = true;
+                guardsPlaced++;
+
+                // Tuck 1-2 bonus treasures right beside the Boss Hero so defeating them feels like raiding a mini-pyramid!
+                if (geom.IsInside(bx - 1, by - 1) && !occupied[bx - 1, by - 1] && !blocked[bx - 1, by - 1] && !roadMask[bx - 1, by - 1])
+                {
+                    if (opts.ArtifactMultiplier > 0.001)
+                        map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(bTer, null, 2, 4, opts.AllowedArtifactIds, rng, bx - 1, by - 1, z: 0, isEquilibris: isEquiProfile));
+                    else
+                        map.Objects.Add(H4ObjectCatalog.Instantiate(chestBpBoss, bx - 1, by - 1));
+                    occupied[bx - 1, by - 1] = true;
+                }
+                if (geom.IsInside(bx + 1, by - 1) && !occupied[bx + 1, by - 1] && !blocked[bx + 1, by - 1] && !roadMask[bx + 1, by - 1])
+                {
+                    map.Objects.Add(H4ObjectCatalog.Instantiate(chestBpBoss, bx + 1, by - 1));
+                    occupied[bx + 1, by - 1] = true;
+                }
+                bossesPlaced++;
+            }
+        }
+
         // 9b. Portal & Whirlpool Network (Two-Way Gateways, One-Way Teleporters, and Ocean Whirlpools!)
         //     Keep mandatory template portals alive on pure Portal Arena (no land roads, no sea) so players are never walled in!
         bool hasMandatoryPortalArena = !isOceanMap && !tpl.Connections.Any(c => !c.IsPortal) && tpl.Connections.Any(c => c.IsPortal);
@@ -3096,9 +3192,13 @@ public sealed partial class H4MapGenerator
             .ToList();
         RescueOrPruneUnreachableObjects(map, layer, geom, blocked, playerStartGates, isOceanMap);
 
-        // Pass 6: Curated Sparse Dynamic Random Events (Pandora's Boxes, Living Decor, Demolition Shortcut & World Couriers!)
+        // Pass 6: Curated Sparse Dynamic Random Events (Pandora's Boxes, Living Decor, Organic Bomb Backdoors & World Couriers!)
         if (opts.EnableRandomEvents)
-            PopulateRandomEventsAndPandorasBoxes(map, layer, geom, tpl, occupied, blocked, roadMask, isBorder, townCentersForElevation, opts, rng);
+            PopulateRandomEventsAndPandorasBoxes(map, layer, geom, tpl, occupied, blocked, roadMask, isBorder, townCentersForElevation, placedMicroInfos, opts, rng);
+
+        // Pass 6a: Living World Events ("Month / Week of ...") — atmospheric global economy/realm timed events
+        if (opts.EnableWorldWeeks)
+            PopulateWorldWeekEvents(map, opts, rng);
 
         // Pass 6b: Independent Month-2 Dynamic Victory Condition (always honors VictoryMode even when Random Events are OFF!)
         if (opts.VictoryMode != DynamicVictoryMode.ClassicOnly)
@@ -3139,7 +3239,8 @@ public sealed partial class H4MapGenerator
             GuardsPlaced: guardsPlaced,
             ReachableTowns: reachableTowns,
             QualityScore: score,
-            PassesEvaluated: totalPasses
+            PassesEvaluated: totalPasses,
+            MicroBiomes: placedMicroInfos
         );
     }
 

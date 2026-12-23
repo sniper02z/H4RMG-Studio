@@ -24,6 +24,8 @@ public sealed class H4Map
     /// Setting this allows unbanning campaign/expansion artifacts or blacklisting unwanted artifacts!
     /// </summary>
     public byte[]? CustomArtifactMask { get; set; }
+    /// <summary>Optional 24-byte (188-bit, 0x00BC) map-wide spell availability mask (1=allowed, 0=banned).</summary>
+    public byte[]? CustomSpellMask { get; set; }
 
     public List<H4MapTimedEvent> TimedEvents { get; } = new();
     public List<H4MapContinuousEvent> ContinuousEvents { get; } = new();
@@ -209,10 +211,20 @@ public static class H4MapIO
         {
             bw.Write((byte)0);
         }
-        // Custom heroes / skills / spells (all default = 0)
+        // Custom heroes / skills (default = 0)
         bw.Write((byte)0);
         bw.Write((byte)0);
-        bw.Write((byte)0);
+        // Custom spells (0 = default, 1 = BC 00 + 24-byte bitmask verified from 5 official maps!)
+        if (map.CustomSpellMask is { Length: 24 } spellMask)
+        {
+            bw.Write((byte)1);
+            bw.Write((ushort)0x00BC);
+            bw.Write(spellMask);
+        }
+        else
+        {
+            bw.Write((byte)0);
+        }
 
         // Artifact carryover IN (00 00 + bit count = 248 = 0x00F8, followed by 31 bytes of 0xFF)
         bw.Write((ushort)0);
@@ -232,7 +244,7 @@ public static class H4MapIO
         // Objects
         bw.Write((uint)map.Objects.Count);
         foreach (var obj in map.Objects)
-            WriteObject(bw, obj);
+            WriteObject(bw, obj, map.CustomSpellMask);
 
         // Terrain tiles for each level
         foreach (var layer in map.Layers)
@@ -270,7 +282,7 @@ public static class H4MapIO
         return ms.ToArray();
     }
 
-    private static void WriteObject(BinaryWriter bw, H4MapObject obj)
+    private static void WriteObject(BinaryWriter bw, H4MapObject obj, byte[]? mapSpellMask = null)
     {
         // HoMM4 binary format stores ROW (Y) first, then COLUMN (X), then LEVEL (Z)!
         bw.Write(obj.Y);
@@ -298,8 +310,15 @@ public static class H4MapIO
                 bw.Write((byte)2);   // must-appear spells marker
                 for (int i = 0; i < 24; i++) bw.Write((byte)0);
                 bw.Write((byte)2);   // may-appear spells marker
-                for (int i = 0; i < 23; i++) bw.Write((byte)0xFF);
-                bw.Write((byte)0x0F);
+                if (mapSpellMask is { Length: 24 })
+                {
+                    bw.Write(mapSpellMask);
+                }
+                else
+                {
+                    for (int i = 0; i < 23; i++) bw.Write((byte)0xFF);
+                    bw.Write((byte)0x0F);
+                }
                 bw.Write((ushort)8); // 08 00
                 bw.Write((byte)town.Owner);
                 WriteH4String(bw, town.CustomName);
@@ -435,8 +454,15 @@ public static class H4MapIO
                 WriteH4String(bw, "");
                 bw.Write((ushort)1);
                 bw.Write((byte)2);
-                for (int i = 0; i < 23; i++) bw.Write((byte)0xFF);
-                bw.Write((byte)0x0F);
+                if (mapSpellMask is { Length: 24 })
+                {
+                    bw.Write(mapSpellMask);
+                }
+                else
+                {
+                    for (int i = 0; i < 23; i++) bw.Write((byte)0xFF);
+                    bw.Write((byte)0x0F);
+                }
                 bw.Write((byte)2);
                 for (int i = 0; i < 24; i++) bw.Write((byte)0);
                 break;
@@ -636,8 +662,15 @@ public static class H4MapIO
                 WriteH4String(bw, "");
                 bw.Write((ushort)3); // 03 00
                 bw.Write((byte)2);   // spell bitmask marker
-                for (int i = 0; i < 23; i++) bw.Write((byte)0xFF);
-                bw.Write((byte)0x02);
+                if (mapSpellMask is { Length: 24 })
+                {
+                    bw.Write(mapSpellMask);
+                }
+                else
+                {
+                    for (int i = 0; i < 23; i++) bw.Write((byte)0xFF);
+                    bw.Write((byte)0x02);
+                }
                 bw.Write((ushort)0);
                 if (rsh.LinkedPlayer is { } slp)
                 {
@@ -661,8 +694,15 @@ public static class H4MapIO
                 WriteH4String(bw, sh.SchoolName);
                 bw.Write((ushort)2); // 02 00
                 bw.Write((byte)2);   // allowed-spells bitmask marker
-                for (int i = 0; i < 23; i++) bw.Write((byte)0xFF);
-                bw.Write((byte)0x0F);
+                if (mapSpellMask is { Length: 24 })
+                {
+                    bw.Write(mapSpellMask);
+                }
+                else
+                {
+                    for (int i = 0; i < 23; i++) bw.Write((byte)0xFF);
+                    bw.Write((byte)0x0F);
+                }
                 break;
 
             case H4AbandonedMineObject amine:
@@ -725,7 +765,7 @@ public static class H4MapIO
                     if (s == 0 && army.HasHero)
                     {
                         bw.Write((byte)1); // hero slot!
-                        WriteDefaultHero(bw, army.HeroClass, army.HeroLevel);
+                        WriteHero(bw, army);
                     }
                     else if (stackIdx < army.Stacks.Count)
                     {
@@ -799,6 +839,60 @@ public static class H4MapIO
             default:
                 throw new NotSupportedException($"Unsupported object type: {obj.GetType().Name}");
         }
+    }
+
+    private static void WriteHero(BinaryWriter bw, H4ArmyObject army)
+    {
+        bw.Write((ushort)10);         // hero struct version 10
+        bw.Write((ushort)0xFFFF);     // random hero portrait/preset
+        bw.Write(army.HeroClass);     // class (0..10 or 0xFF = random)
+        bw.Write((byte)0xFF);         // random gender
+        bw.Write((byte)Math.Clamp((int)army.HeroLevel, 1, 70)); // exact starting level (1 byte!)
+        // 4 hero stat bonuses (attack, defense, speed, spell points)
+        bw.Write(army.HeroBonusAtk);
+        bw.Write(army.HeroBonusDef);
+        bw.Write(army.HeroBonusSpd);
+        bw.Write(army.HeroBonusSp);
+        // Custom name & bio strings
+        WriteH4String(bw, army.HeroCustomName);
+        WriteH4String(bw, "");
+        // Custom skills (0 = default, 1 = 36 bytes where 0xFF = unlearned, 0..4 = Basic..Grandmaster)
+        if (army.HeroCustomSkills is { Length: 36 } sk)
+        {
+            bw.Write((byte)1);
+            bw.Write(sk);
+        }
+        else
+        {
+            bw.Write((byte)0);
+        }
+        // Known spells (0x02 marker + 24-byte 188-bit mask)
+        bw.Write((byte)2);
+        if (army.HeroSpellMask is { Length: 24 } spm)
+            bw.Write(spm);
+        else
+            for (int i = 0; i < 24; i++) bw.Write((byte)0);
+        // 14 equipped artifact slots (0 = empty, 1 + ushort artifactId = equipped)
+        for (int slot = 0; slot < 14; slot++)
+        {
+            ushort? artId = army.HeroEquippedArtifacts != null && slot < army.HeroEquippedArtifacts.Length
+                ? army.HeroEquippedArtifacts[slot]
+                : null;
+            if (artId.HasValue)
+            {
+                bw.Write((byte)1);
+                bw.Write(artId.Value);
+            }
+            else
+            {
+                bw.Write((byte)0);
+            }
+        }
+        // Backpack (0 items) + 2 zero bytes, then 3 EmptySeqEvents + 5 tail bytes (verified byte-for-byte!)
+        bw.Write((ushort)0);
+        bw.Write((ushort)0);
+        for (int i = 0; i < 3; i++) bw.Write(EmptySeqEvent);
+        for (int i = 0; i < 5; i++) bw.Write((byte)0);
     }
 
     private static void WriteDefaultHero(BinaryWriter bw, byte heroClass, ushort heroLevel)
@@ -912,7 +1006,11 @@ public static class H4MapIO
         if (br.ReadByte() != 0) br.ReadBytes(4 + 31);
         if (br.ReadByte() != 0) br.ReadBytes(1 + 313);
         if (br.ReadByte() != 0) br.ReadBytes(1 + 5);
-        if (br.ReadByte() != 0) br.ReadBytes(2 + 34);
+        if (br.ReadByte() != 0)
+        {
+            ushort spellBits = br.ReadUInt16();
+            map.CustomSpellMask = br.ReadBytes((spellBits + 7) / 8);
+        }
 
         // Carryover IN (4 + 31) & OUT (4 + 31)
         br.ReadBytes(4 + 31);

@@ -12,7 +12,7 @@ namespace H4RmgGui;
 /// </summary>
 public sealed class MainForm : Form
 {
-    public const string AppVersion = "v1.21";
+    public const string AppVersion = "v1.22";
     private readonly ComboBox _cmbLanguage;
     private readonly ComboBox _cmbProfile;
     private readonly TextBox _txtDataDir;
@@ -35,7 +35,8 @@ public sealed class MainForm : Form
     private readonly Button _btnSave;
     private readonly Button _btnLayerSurface;
     private readonly Button _btnLayerUnderground;
-    private readonly PictureBox _picPreview;
+    private readonly InteractivePreviewCanvas _previewCanvas;
+    private readonly Label _lblHoverInfo;
     private readonly Label _lblStats;
     private readonly Label _lblLegend;
 
@@ -49,8 +50,8 @@ public sealed class MainForm : Form
     private HashSet<string>? _enabledMicroBiomeIds;
     private HashSet<int>? _allowedArtifactIds;
     private HashSet<string>? _enabledBuildings;
-    private RmgTemplate? _customLoadedTemplate;
     private RmgGenerationResult? _lastResult;
+    private int _previewLevel = 0;
     private H4GameDatabase? _cachedDb;
     private string? _cachedDbKey;
 
@@ -340,22 +341,26 @@ public sealed class MainForm : Form
         saveRow.Controls.Add(btnOpenOut, 1, 0);
         AddFullRow(saveRow, 4, 8);
 
-        // === RIGHT PANEL: Square 2D Preview ===
+        // === RIGHT PANEL: Interactive Zoomable 2D Preview ===
         var rightLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 4,
             Padding = new Padding(10),
             BackColor = Color.FromArgb(20, 24, 32)
         };
         rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rightLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.Controls.Add(rightLayout, 1, 0);
 
-        var topBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1 };
+        var topBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 6, RowCount = 1 };
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
@@ -371,41 +376,71 @@ public sealed class MainForm : Form
         };
         topBar.Controls.Add(_lblStats, 0, 0);
 
+        var btnZoomOut = CreateActionButton("−", () => _previewCanvas?.StepZoom(1f / 1.35f));
+        btnZoomOut.Padding = new Padding(8, 3, 8, 3);
+        btnZoomOut.Margin = new Padding(2, 2, 2, 2);
+        topBar.Controls.Add(btnZoomOut, 1, 0);
+
+        var btnZoomReset = CreateActionButton("1:1", () => _previewCanvas?.ResetView());
+        btnZoomReset.Padding = new Padding(6, 3, 6, 3);
+        btnZoomReset.Margin = new Padding(2, 2, 2, 2);
+        topBar.Controls.Add(btnZoomReset, 2, 0);
+
+        var btnZoomIn = CreateActionButton("+", () => _previewCanvas?.StepZoom(1.35f));
+        btnZoomIn.Padding = new Padding(8, 3, 8, 3);
+        btnZoomIn.Margin = new Padding(2, 2, 8, 2);
+        topBar.Controls.Add(btnZoomIn, 3, 0);
+
         _btnLayerSurface = CreateActionButton("Поверхность (Z=0)", () => SwitchPreviewLevel(0));
         _btnLayerSurface.BackColor = Color.FromArgb(48, 128, 215);
         _btnLayerSurface.Margin = new Padding(4, 2, 4, 2);
-        topBar.Controls.Add(_btnLayerSurface, 1, 0);
+        topBar.Controls.Add(_btnLayerSurface, 4, 0);
 
         _btnLayerUnderground = CreateActionButton("Подземелье (Z=1)", () => SwitchPreviewLevel(1));
         _btnLayerUnderground.Enabled = false;
         _btnLayerUnderground.Margin = new Padding(4, 2, 0, 2);
-        topBar.Controls.Add(_btnLayerUnderground, 2, 0);
+        topBar.Controls.Add(_btnLayerUnderground, 5, 0);
 
         rightLayout.Controls.Add(topBar, 0, 0);
 
-        _picPreview = new PictureBox
+        _previewCanvas = new InteractivePreviewCanvas
         {
             Dock = DockStyle.Fill,
-            SizeMode = PictureBoxSizeMode.Zoom,
             BackColor = Color.FromArgb(16, 20, 28),
-            Margin = new Padding(0, 6, 0, 6)
+            Margin = new Padding(0, 6, 0, 4)
         };
-        rightLayout.Controls.Add(_picPreview, 0, 1);
+        _previewCanvas.ImagePixelHovered += OnPreviewHovered;
+        rightLayout.Controls.Add(_previewCanvas, 0, 1);
+
+        _lblHoverInfo = new Label
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            Text = "Колёсико — зум, перетаскивание — панорама, двойной клик — сброс",
+            Font = new Font(Font.FontFamily, 8.8f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(145, 215, 255),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Margin = new Padding(0, 2, 0, 2)
+        };
+        _i18nControls.Add((_lblHoverInfo,
+            "Наведите на карту для деталей  •  Колёсико — зум, перетаскивание — панорама, 2× клик — 1:1",
+            "Hover map for details  •  Mouse wheel = zoom, drag = pan, double-click = 1:1"));
+        rightLayout.Controls.Add(_lblHoverInfo, 0, 2);
 
         _lblLegend = new Label
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
-            Text = "■ Towns   ● Mines (gold)   ◆ Shipyards (cyan)   ◆ Subterranean Gates (green)   ○ Portals (pink/blue)   ◆ Banks (red)   ● Dwellings (orange)",
-            Font = new Font(Font.FontFamily, 8.5f),
+            Text = "■ Towns   ★ Boss Heroes   ● Mines   ◆ Shipyards   ◆ Gates   ○---○ Portals   ◆ Banks   ◆ Blast",
+            Font = new Font(Font.FontFamily, 8.3f),
             ForeColor = Color.FromArgb(175, 185, 200),
             TextAlign = ContentAlignment.MiddleCenter,
-            Margin = new Padding(0, 4, 0, 2)
+            Margin = new Padding(0, 2, 0, 2)
         };
         _i18nControls.Add((_lblLegend,
-            "■ Города   ● Шахты (золото)   ◆ Верфи (голубой)   ◆ Входы в подземелье (зелёный)   ○ Порталы (розовый/синий)   ◆ Банки (красный)   ● Двеллинги (оранж.)",
-            "■ Towns   ● Mines (gold)   ◆ Shipyards (cyan)   ◆ Subterranean Gates (green)   ○ Portals (pink/blue)   ◆ Banks (red)   ● Dwellings (orange)"));
-        rightLayout.Controls.Add(_lblLegend, 0, 2);
+            "■ Города   ★ Боссы   ● Шахты   ◆ Верфи   ◆ Подземелье   ○---○ Порталы   ◆ Банки   ◆ Взрывной ход",
+            "■ Towns   ★ Boss Heroes   ● Mines   ◆ Shipyards   ◆ Gates   ○---○ Portals   ◆ Banks   ◆ Blast Point"));
+        rightLayout.Controls.Add(_lblLegend, 0, 3);
 
         _cmbLanguage.SelectedIndexChanged += (_, _) =>
         {
@@ -484,7 +519,7 @@ public sealed class MainForm : Form
 
     private void OpenBiomes()
     {
-        using var dlg = new BiomeSelectorDialog(_enabledBaseBiomeIds, _enabledMicroBiomeIds);
+        using var dlg = new BiomeSelectorDialog(_enabledBaseBiomeIds, _enabledMicroBiomeIds, SelectedLanguage);
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             _enabledBaseBiomeIds = dlg.EnabledBaseIds;
@@ -506,7 +541,7 @@ public sealed class MainForm : Form
                 _cachedDb = H4GameDatabase.Load(dataDir, profile);
                 _cachedDbKey = dbKey;
             }
-            using var dlg = new ArtifactSelectorDialog(_cachedDb.Artifacts, _allowedArtifactIds);
+            using var dlg = new ArtifactSelectorDialog(_cachedDb.Artifacts, _allowedArtifactIds, SelectedLanguage);
             if (dlg.ShowDialog(this) == DialogResult.OK)
             {
                 _allowedArtifactIds = dlg.AllowedArtifactIds;
@@ -516,7 +551,10 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Не удалось загрузить таблицу артефактов:\n{ex.Message}", "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            bool en = SelectedLanguage == H4Language.English;
+            MessageBox.Show(this,
+                en ? $"Failed to load artifact table:\n{ex.Message}" : $"Не удалось загрузить таблицу артефактов:\n{ex.Message}",
+                en ? "Error" : "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -533,7 +571,7 @@ public sealed class MainForm : Form
 
     private void OpenBuildings()
     {
-        using var dlg = new BuildingSelectorDialog(_enabledBuildings);
+        using var dlg = new BuildingSelectorDialog(_enabledBuildings, SelectedLanguage);
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             _enabledBuildings = dlg.EnabledBuildings;
@@ -595,7 +633,7 @@ public sealed class MainForm : Form
         _btnBiomes.Text = en ? "🌿  Biomes & Mini-Biomes..." : "🌿  Биомы и мини-биомы...";
         _btnArtifacts.Text = en ? "💎  Artifacts..." : "💎  Артефакты...";
         _btnBuildings.Text = en ? "🏛  Buildings, Mines & Dwellings..." : "🏛  Здания, шахты и жилища...";
-        _btnBalance.Text = en ? "⚖  Balance Options..." : "⚖  Настройки баланса...";
+        _btnBalance.Text = en ? "⚖  Multiplayer Balance (PvP)..." : "⚖  Баланс (Мультиплеер / PvP)...";
         _btnScripts.Text = en ? "📜  Scripts & Events..." : "📜  Скрипты и события...";
         _btnGenerate.Text = en ? "Generate Preview" : "Сгенерировать превью";
         _btnSave.Text = en ? "Save .h4c to maps" : "Сохранить .h4c в maps";
@@ -641,10 +679,14 @@ public sealed class MainForm : Form
         if (_tuning.BiomeMatchedTowns) tags.Add(en ? "Native Towns" : "Города по биомам");
         if (_tuning.AntiStealGuards) tags.Add(en ? "Anti-Steal" : "Антивор");
         if (_tuning.WanderingArmies) tags.Add(en ? "Wandering Armies" : "Бродячие армии");
+        if (_tuning.EnableBossHeroes) tags.Add(en ? "Boss Heroes" : "Герои-боссы");
+        if (_scripts.EnableWorldWeeks) tags.Add(en ? "World Weeks" : "Мировые недели");
         if (_scripts.EnableAiWeeklyResources) tags.Add(en ? "AI Boost" : "Скрипт ИИ");
         tags.Add(en ? $"Mini-Biomes: {_tuning.MicroBiomeCount}" : $"Мини-биомы: {_tuning.MicroBiomeCount}");
         if (_allowedArtifactIds != null) tags.Add(en ? $"Artifacts: {_allowedArtifactIds.Count}" : $"Артефакты: {_allowedArtifactIds.Count}");
-        tags.Add(_balance.EnforceBalance ? (en ? "Balance: ON" : "Баланс: ВКЛ") : (en ? "Mode: Adventure" : "Режим: Приключение"));
+        tags.Add(_balance.EnforceBalance
+            ? (_balance.BanImbaSpells ? (en ? "PvP Balance + Spell Bans" : "Баланс PvP + бан закл.") : (en ? "PvP Balance: ON" : "Баланс PvP: ВКЛ"))
+            : (en ? "Mode: Adventure" : "Режим: Приключение"));
         _lblSummary.Text = string.Join("  •  ", tags);
     }
 
@@ -730,8 +772,6 @@ public sealed class MainForm : Form
 
     private RmgTemplate GetSelectedBaseTemplate()
     {
-        if (_customLoadedTemplate != null && _cmbTemplate.SelectedItem is TemplateItem ti && ti.Key == "__custom__")
-            return _customLoadedTemplate;
         string styleKey = (_cmbTemplate.SelectedItem as TemplateItem)?.Key ?? "classic";
         var geo = (GeographyMode)Math.Clamp(_cmbGeography.SelectedIndex, 0, Enum.GetValues<GeographyMode>().Length - 1);
         return RmgTemplates.CreateDynamicTemplate(SelectedPlayerCount, geo, styleKey, SelectedLanguage == H4Language.English);
@@ -746,7 +786,9 @@ public sealed class MainForm : Form
             ("jebus",        en ? "Jebus — rich starts, flanks & dragon center" : "Jebus — мощный старт, фланги и драконий центр"),
             ("scarce",       en ? "Scarce Frontier — lean starts, fight for oases" : "Суровые земли — скромный старт, борьба за оазисы"),
             ("asymmetric",   en ? "Asymmetric — varied realms & strongholds" : "Асимметрия — разные владения и крепости"),
-            ("portal-arena", en ? "Portal Arena — enclosed starts, portal links" : "Арена порталов — закрытые старты, проход порталами")
+            ("portal-arena", en ? "Portal Arena — enclosed starts, portal links" : "Арена порталов — закрытые старты, проход порталами"),
+            ("siege-valley", en ? "Valley Siege — defender center vs outer attackers" : "Осада долины — защитник в центре против осаждающих"),
+            ("expedition",   en ? "Heartland Expedition — outer rim race to giant center" : "Экспедиция в центр — рывок с окраин к огромной сокровищнице")
         ];
         _cmbTemplate.BeginUpdate();
         _cmbTemplate.Items.Clear();
@@ -756,11 +798,6 @@ public sealed class MainForm : Form
             int idx = _cmbTemplate.Items.Add(new TemplateItem(key, label));
             if (preserveKey != null && key.Equals(preserveKey, StringComparison.OrdinalIgnoreCase))
                 selectIdx = idx;
-        }
-        if (_customLoadedTemplate != null)
-        {
-            int cIdx = _cmbTemplate.Items.Add(new TemplateItem("__custom__", $"[JSON] {_customLoadedTemplate.Name}"));
-            if (preserveKey == "__custom__") selectIdx = cIdx;
         }
         _cmbTemplate.EndUpdate();
         if (_cmbTemplate.Items.Count > 0)
@@ -791,45 +828,6 @@ public sealed class MainForm : Form
         if (!string.IsNullOrWhiteSpace(_txtTitle.Text))
             clone.Name = _txtTitle.Text.Trim();
         return clone;
-    }
-
-    private void LoadCustomTemplateJson()
-    {
-        using var dlg = new OpenFileDialog
-        {
-            Filter = "RMG Template (*.json)|*.json|All files (*.*)|*.*",
-            InitialDirectory = Directory.Exists(DefaultTemplatesDir) ? DefaultTemplatesDir : Environment.CurrentDirectory
-        };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        try
-        {
-            _customLoadedTemplate = RmgTemplate.FromJson(File.ReadAllText(dlg.FileName));
-            var customItem = new TemplateItem("__custom__", $"[JSON] {_customLoadedTemplate.Name}");
-            int existing = -1;
-            for (int i = 0; i < _cmbTemplate.Items.Count; i++)
-                if (_cmbTemplate.Items[i] is TemplateItem ti && ti.Key == "__custom__") existing = i;
-            if (existing >= 0) _cmbTemplate.Items[existing] = customItem;
-            else existing = _cmbTemplate.Items.Add(customItem);
-            _cmbTemplate.SelectedIndex = existing;
-            OnTemplateChanged();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, $"Ошибка чтения JSON-шаблона:\n{ex.Message}", "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-    }
-
-    private void SaveCurrentTemplateJson()
-    {
-        using var dlg = new SaveFileDialog
-        {
-            Filter = "RMG Template (*.json)|*.json",
-            InitialDirectory = Directory.Exists(DefaultTemplatesDir) ? DefaultTemplatesDir : Environment.CurrentDirectory,
-            FileName = "custom_template.json"
-        };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        File.WriteAllText(dlg.FileName, BuildEffectiveTemplate().ToJson());
-        MessageBox.Show(this, $"Шаблон сохранён:\n{dlg.FileName}", "H4RMG Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void GeneratePreview()
@@ -891,7 +889,9 @@ public sealed class MainForm : Form
                 VictoryMode: _scripts.VictoryMode,
                 UndergroundStyle: _tuning.UndergroundStyle,
                 RandomEvents: _scripts.ToRandomEventOptions(),
-                Alliances: _alliances.ToConfig()
+                Alliances: _alliances.ToConfig(),
+                EnableBossHeroes: _tuning.EnableBossHeroes,
+                EnableWorldWeeks: _scripts.EnableWorldWeeks
             ));
 
             bool hasUg = _lastResult.Map.Layers.Count >= 2;
@@ -921,11 +921,27 @@ public sealed class MainForm : Form
     {
         if (_lastResult == null) return;
         if (level >= _lastResult.Map.Layers.Count) level = 0;
+        _previewLevel = level;
         _btnLayerSurface.BackColor = level == 0 ? Color.FromArgb(48, 128, 215) : Color.FromArgb(56, 64, 80);
         _btnLayerUnderground.BackColor = level == 1 ? Color.FromArgb(46, 152, 82) : Color.FromArgb(56, 64, 80);
-        var oldImg = _picPreview.Image;
-        _picPreview.Image = MapPreviewRenderer.Render(_lastResult.Map, 720, level);
-        oldImg?.Dispose();
+        _previewCanvas.SetBitmap(MapPreviewRenderer.Render(_lastResult.Map, 960, level));
+    }
+
+    private void OnPreviewHovered(float imgX, float imgY, float zoom)
+    {
+        if (_lastResult == null || _previewCanvas.ImageWidth <= 0) return;
+        bool en = SelectedLanguage == H4Language.English;
+        if (MapPreviewRenderer.TryImagePixelToTile(imgX, imgY, _previewCanvas.ImageWidth, _lastResult.Map.MapSize, out int tx, out int ty))
+        {
+            string info = MapPreviewRenderer.BuildHoverInfo(_lastResult, _previewLevel, tx, ty, en);
+            _lblHoverInfo.Text = $"[{zoom:0.0}×]  {info}";
+        }
+        else
+        {
+            _lblHoverInfo.Text = en
+                ? $"[{zoom:0.0}×]  Mouse wheel = zoom, drag = pan, double-click = 1:1"
+                : $"[{zoom:0.0}×]  Колёсико — зум, перетаскивание — панорама, 2× клик — 1:1";
+        }
     }
 
     private void SaveCurrentMap()
@@ -993,5 +1009,161 @@ public sealed class MainForm : Form
     private sealed record TemplateItem(string Key, string Display)
     {
         public override string ToString() => Display;
+    }
+
+    /// <summary>
+    /// Double-buffered interactive 2D map preview canvas with mouse-wheel zoom (1x..4.5x),
+    /// left-button drag pan, double-click reset, and exact image-pixel hover reporting.
+    /// </summary>
+    private sealed class InteractivePreviewCanvas : Control
+    {
+        private Bitmap? _bitmap;
+        private float _zoom = 1.0f;
+        private PointF _pan = PointF.Empty;
+        private bool _dragging;
+        private Point _dragStart;
+        private PointF _panStart;
+
+        public int ImageWidth => _bitmap?.Width ?? 0;
+        public event Action<float, float, float>? ImagePixelHovered;
+
+        public InteractivePreviewCanvas()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Cross;
+        }
+
+        public void SetBitmap(Bitmap bmp)
+        {
+            var old = _bitmap;
+            _bitmap = bmp;
+            old?.Dispose();
+            ResetView();
+        }
+
+        public void ResetView()
+        {
+            _zoom = 1.0f;
+            _pan = PointF.Empty;
+            Invalidate();
+        }
+
+        public void StepZoom(float factor)
+        {
+            ApplyZoom(factor, new PointF(Width * 0.5f, Height * 0.5f));
+        }
+
+        private RectangleF ComputeDrawRect()
+        {
+            if (_bitmap == null || Width <= 0 || Height <= 0) return RectangleF.Empty;
+            float baseScale = Math.Min((float)Width / _bitmap.Width, (float)Height / _bitmap.Height);
+            float drawW = _bitmap.Width * baseScale * _zoom;
+            float drawH = _bitmap.Height * baseScale * _zoom;
+            float cx = Width * 0.5f + _pan.X;
+            float cy = Height * 0.5f + _pan.Y;
+            return new RectangleF(cx - drawW * 0.5f, cy - drawH * 0.5f, drawW, drawH);
+        }
+
+        private void ClampPan()
+        {
+            if (_bitmap == null || _zoom <= 1.001f) { _pan = PointF.Empty; return; }
+            float baseScale = Math.Min((float)Width / _bitmap.Width, (float)Height / _bitmap.Height);
+            float maxX = Math.Max(0f, (_bitmap.Width * baseScale * _zoom - Width) * 0.5f + 40f);
+            float maxY = Math.Max(0f, (_bitmap.Height * baseScale * _zoom - Height) * 0.5f + 40f);
+            _pan = new PointF(Math.Clamp(_pan.X, -maxX, maxX), Math.Clamp(_pan.Y, -maxY, maxY));
+        }
+
+        private void ApplyZoom(float factor, PointF pivot)
+        {
+            if (_bitmap == null) return;
+            float next = Math.Clamp(_zoom * factor, 1.0f, 4.5f);
+            float ratio = next / _zoom;
+            if (Math.Abs(ratio - 1f) < 0.001f) return;
+            float cx = Width * 0.5f + _pan.X;
+            float cy = Height * 0.5f + _pan.Y;
+            _pan = new PointF(
+                _pan.X + (pivot.X - cx) * (1f - ratio),
+                _pan.Y + (pivot.Y - cy) * (1f - ratio));
+            _zoom = next;
+            ClampPan();
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            e.Graphics.Clear(BackColor);
+            if (_bitmap == null) return;
+            e.Graphics.InterpolationMode = _zoom > 1.8f
+                ? System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor
+                : System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            e.Graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            var rect = ComputeDrawRect();
+            e.Graphics.DrawImage(_bitmap, rect);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ApplyZoom(e.Delta > 0 ? 1.25f : 1f / 1.25f, e.Location);
+            ReportHover(e.Location);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            Focus();
+            if (e.Button == MouseButtons.Left && _zoom > 1.01f)
+            {
+                _dragging = true;
+                _dragStart = e.Location;
+                _panStart = _pan;
+                Cursor = Cursors.SizeAll;
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (_dragging)
+            {
+                _pan = new PointF(_panStart.X + (e.X - _dragStart.X), _panStart.Y + (e.Y - _dragStart.Y));
+                ClampPan();
+                Invalidate();
+            }
+            ReportHover(e.Location);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_dragging)
+            {
+                _dragging = false;
+                Cursor = Cursors.Cross;
+            }
+        }
+
+        protected override void OnDoubleClick(EventArgs e)
+        {
+            base.OnDoubleClick(e);
+            ResetView();
+        }
+
+        private void ReportHover(Point pt)
+        {
+            if (_bitmap == null) return;
+            var rect = ComputeDrawRect();
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+            float imgX = (pt.X - rect.X) * _bitmap.Width / rect.Width;
+            float imgY = (pt.Y - rect.Y) * _bitmap.Height / rect.Height;
+            ImagePixelHovered?.Invoke(imgX, imgY, _zoom);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _bitmap?.Dispose();
+            base.Dispose(disposing);
+        }
     }
 }

@@ -780,6 +780,8 @@ public static class RmgTemplates
         bool isJebus = zoneStyleKey == "jebus";
         bool isAsym = zoneStyleKey == "asymmetric";
         bool isPortal = zoneStyleKey == "portal-arena";
+        bool isSiege = zoneStyleKey == "siege-valley";
+        bool isExpedition = zoneStyleKey == "expedition";
 
         string styleName = zoneStyleKey switch
         {
@@ -787,6 +789,8 @@ public static class RmgTemplates
             "scarce"       => en ? "Scarce Frontier" : "Суровые земли",
             "asymmetric"   => en ? "Asymmetric" : "Асимметрия",
             "portal-arena" => en ? "Portal Arena" : "Арена порталов",
+            "siege-valley" => en ? "Valley Siege" : "Осада долины",
+            "expedition"   => en ? "Heartland Expedition" : "Экспедиция в центр",
             _              => en ? "Classic" : "Классика"
         };
 
@@ -803,16 +807,34 @@ public static class RmgTemplates
             Connections = new List<ZoneConnection>()
         };
 
-        int startBudget = isScarce ? 12000 : isJebus ? 28000 : 22000;
-        int startRare   = isScarce ? 1 : 2;
-        int startGold   = isScarce ? 0 : 1;
+        int startBudget = isScarce ? 12000 : isExpedition ? 16000 : isJebus ? 28000 : 22000;
+        int startRare   = isScarce || isExpedition ? 1 : 2;
+        int startGold   = isScarce || isExpedition ? 0 : 1;
         int startMaxG   = isScarce ? 3500 : 5000;
 
-        // Place PlayerStart anchors adapted directly to the chosen Geography!
+        bool hasCenterLand = geography is not (GeographyMode.InlandSea or GeographyMode.RingWorld or GeographyMode.TwoContinents);
+        bool siegeHasCenterDefender = isSiege && hasCenterLand;
+
+        // Place PlayerStart anchors adapted directly to the chosen Geography & Procedural Scenario Mode!
         for (int i = 0; i < n; i++)
         {
             double ax, ay;
-            if (geography == GeographyMode.TwoContinents)
+            if (siegeHasCenterDefender && i == 0)
+            {
+                // Defender holds the fortified Central Valley!
+                ax = 0.50;
+                ay = 0.50;
+            }
+            else if (siegeHasCenterDefender)
+            {
+                // Attackers ring the outer highlands surrounding the valley!
+                int attCount = Math.Max(1, n - 1);
+                double rad = 0.34;
+                double ang = ((i - 1) * Math.PI * 2.0 / attCount) - Math.PI * 0.75;
+                ax = Math.Clamp(0.50 + Math.Cos(ang) * rad, 0.16, 0.84);
+                ay = Math.Clamp(0.50 + Math.Sin(ang) * rad, 0.16, 0.84);
+            }
+            else if (geography == GeographyMode.TwoContinents)
             {
                 bool west = i < (n + 1) / 2;
                 int sideCount = west ? (n + 1) / 2 : n / 2;
@@ -822,63 +844,65 @@ public static class RmgTemplates
             }
             else
             {
-                double rad = geography is GeographyMode.InlandSea or GeographyMode.RingWorld ? 0.34 : 0.31;
+                double rad = isExpedition ? 0.36
+                    : geography is GeographyMode.InlandSea or GeographyMode.RingWorld ? 0.34 : 0.31;
                 double ang = (i * Math.PI * 2.0 / n) - Math.PI * 0.75;
-                ax = Math.Clamp(0.50 + Math.Cos(ang) * rad, 0.16, 0.84);
-                ay = Math.Clamp(0.50 + Math.Sin(ang) * rad, 0.16, 0.84);
+                ax = Math.Clamp(0.50 + Math.Cos(ang) * rad, 0.14, 0.86);
+                ay = Math.Clamp(0.50 + Math.Sin(ang) * rad, 0.14, 0.86);
             }
 
-            double weight = isAsym ? (0.82 + (i % 3) * 0.18) : 1.0;
-            int pBudget = isAsym ? (int)(startBudget * weight) : startBudget;
+            bool isDefender = siegeHasCenterDefender && i == 0;
+            double weight = isDefender ? 1.25 : isAsym ? (0.82 + (i % 3) * 0.18) : isExpedition ? 0.78 : 1.0;
+            int pBudget = isDefender ? 38000 : isAsym ? (int)(startBudget * weight) : startBudget;
             tpl.Zones.Add(new ZoneSpec
             {
                 Id = i + 1,
-                Name = $"{colorNames[i]} Start",
+                Name = isDefender ? $"{colorNames[i]} Citadel Valley" : $"{colorNames[i]} Start",
                 Type = ZoneType.PlayerStart,
                 OwnerPlayerIndex = i,
                 AnchorX = ax,
                 AnchorY = ay,
                 Weight = weight,
                 Terrain = defaultTerrains[i % defaultTerrains.Length],
+                NeutralTowns = isDefender ? 1 : 0,
                 GuaranteedWoodAndOre = true,
-                RareMines = startRare,
-                GoldMines = startGold,
+                RareMines = isDefender ? 3 : startRare,
+                GoldMines = isDefender ? 2 : startGold,
                 TreasureBudget = pBudget,
                 MinGuardValue = isScarce ? 600 : 850,
-                MaxGuardValue = startMaxG
+                MaxGuardValue = isDefender ? 8000 : startMaxG
             });
         }
 
         int nextId = n + 1;
-        bool hasCenterLand = geography is not (GeographyMode.InlandSea or GeographyMode.RingWorld or GeographyMode.TwoContinents);
 
-        // Central Treasure Zone (when geography has land in the center)
+        // Central Treasure Zone (when geography has land in the center and Defender isn't occupying center)
         int? centerId = null;
-        if (hasCenterLand)
+        if (hasCenterLand && !siegeHasCenterDefender)
         {
             centerId = nextId++;
             tpl.Zones.Add(new ZoneSpec
             {
                 Id = centerId.Value,
-                Name = isJebus ? "Dragon Treasury" : "Central Treasure",
+                Name = isExpedition ? "Lost Heartland" : isJebus ? "Dragon Treasury" : "Central Treasure",
                 Type = ZoneType.Treasure,
                 AnchorX = 0.50,
                 AnchorY = 0.50,
-                Weight = isJebus ? 1.35 : 1.15,
-                Terrain = isJebus ? H4Terrain.VolcanicHot : H4Terrain.SandDesert,
-                NeutralTowns = 1,
-                RareMines = isJebus ? 4 : 3,
-                GoldMines = 2,
-                TreasureBudget = isJebus ? 85000 : isScarce ? 65000 : 60000,
+                Weight = isExpedition ? 1.55 : isJebus ? 1.35 : 1.15,
+                Terrain = isJebus ? H4Terrain.VolcanicHot : isExpedition ? H4Terrain.GrassDry : H4Terrain.SandDesert,
+                NeutralTowns = isExpedition ? 2 : 1,
+                RareMines = isExpedition || isJebus ? 4 : 3,
+                GoldMines = isExpedition ? 3 : 2,
+                TreasureBudget = isExpedition ? 105000 : isJebus ? 85000 : isScarce ? 65000 : 60000,
                 MinGuardValue = 6500,
-                MaxGuardValue = isJebus ? 28000 : 22000
+                MaxGuardValue = isExpedition || isJebus ? 28000 : 22000
             });
         }
 
-        // Add Neutral Expansion / Ring Treasure zones for Jebus, Asymmetric, or Ring/Sea/TwoContinents!
-        if (!hasCenterLand || isJebus || isAsym)
+        // Add Neutral Expansion / Ring Treasure zones for Jebus, Asymmetric, Siege Valley, Expedition, or Ring/Sea/TwoContinents!
+        if (!hasCenterLand || isJebus || isAsym || isSiege || isExpedition)
         {
-            int extraCount = !hasCenterLand ? Math.Min(n, 4) : (n <= 3 ? 2 : 2);
+            int extraCount = !hasCenterLand ? Math.Min(n, 4) : isExpedition ? Math.Min(4, n + 1) : (isSiege ? Math.Max(2, n - 1) : 2);
             for (int e = 0; e < extraCount; e++)
             {
                 double ex, ey;
@@ -889,17 +913,18 @@ public static class RmgTemplates
                 }
                 else
                 {
-                    double rad = geography is GeographyMode.InlandSea or GeographyMode.RingWorld ? 0.34 : 0.26;
+                    double rad = geography is GeographyMode.InlandSea or GeographyMode.RingWorld ? 0.34
+                        : isExpedition ? 0.24 : 0.26;
                     double ang = ((e + 0.5) * Math.PI * 2.0 / extraCount) - Math.PI * 0.75;
                     ex = Math.Clamp(0.50 + Math.Cos(ang) * rad, 0.16, 0.84);
                     ey = Math.Clamp(0.50 + Math.Sin(ang) * rad, 0.16, 0.84);
                 }
-                bool makeTreasure = !hasCenterLand && e % 2 == 0;
+                bool makeTreasure = (!hasCenterLand && e % 2 == 0) || (siegeHasCenterDefender && e % 2 == 0);
                 int eid = nextId++;
                 tpl.Zones.Add(new ZoneSpec
                 {
                     Id = eid,
-                    Name = makeTreasure ? $"Ring Treasure {e + 1}" : $"Frontier {e + 1}",
+                    Name = makeTreasure ? $"Ring Treasure {e + 1}" : isExpedition ? $"Wild Frontier {e + 1}" : $"Frontier {e + 1}",
                     Type = makeTreasure ? ZoneType.Treasure : ZoneType.Neutral,
                     AnchorX = ex,
                     AnchorY = ey,
@@ -908,12 +933,14 @@ public static class RmgTemplates
                     NeutralTowns = 1,
                     RareMines = makeTreasure ? 3 : 2,
                     GoldMines = 1,
-                    TreasureBudget = makeTreasure ? 58000 : 30000,
+                    TreasureBudget = makeTreasure ? 58000 : isExpedition ? 38000 : 30000,
                     MinGuardValue = makeTreasure ? 5500 : 2600,
                     MaxGuardValue = makeTreasure ? 20000 : 10000
                 });
                 if (!isPortal && centerId.HasValue)
                     tpl.Connections.Add(new ZoneConnection { FromZoneId = eid, ToZoneId = centerId.Value, GuardValue = 6500 });
+                else if (!isPortal && siegeHasCenterDefender)
+                    tpl.Connections.Add(new ZoneConnection { FromZoneId = eid, ToZoneId = 1, GuardValue = 8500 });
             }
         }
 
@@ -937,12 +964,22 @@ public static class RmgTemplates
         {
             for (int i = 1; i <= n; i++)
             {
-                if (centerId.HasValue)
-                    tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = centerId.Value, GuardValue = isJebus ? 9000 : 5000 });
-                if (!hasCenterLand && n >= 2)
+                if (siegeHasCenterDefender && i >= 2)
+                    tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = 1, GuardValue = 11000 });
+                else if (centerId.HasValue)
+                    tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = centerId.Value, GuardValue = isJebus || isExpedition ? 9000 : 5000 });
+                if ((!hasCenterLand || siegeHasCenterDefender) && n >= 2)
                 {
-                    int nextP = (i % n) + 1;
-                    tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = nextP, GuardValue = 4500 });
+                    if (!siegeHasCenterDefender)
+                    {
+                        int nextP = (i % n) + 1;
+                        tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = nextP, GuardValue = 4500 });
+                    }
+                    else if (i >= 2 && n >= 3)
+                    {
+                        int nextAtt = i == n ? 2 : i + 1;
+                        tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = nextAtt, GuardValue = 5000 });
+                    }
                 }
             }
         }

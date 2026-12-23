@@ -14,6 +14,7 @@ public sealed class FineTuningState
     public bool WanderingArmies { get; set; } = false;
     public bool PirateShips { get; set; } = true;
     public bool ExperimentalSchoolSkills { get; set; } = false;
+    public bool EnableBossHeroes { get; set; } = true;
 
     // Guaranteed Starter Objects per Player
     public bool StarterWoodAndOre { get; set; } = true;
@@ -75,6 +76,7 @@ public sealed class RmgUserPreferences
     public bool WanderingArmies { get; set; } = false;
     public bool PirateShips { get; set; } = true;
     public bool ExperimentalSchoolSkills { get; set; } = false;
+    public bool EnableBossHeroes { get; set; } = true;
     public int NeutralTownsOverride { get; set; } = -1;
 
     public bool StarterWoodAndOre { get; set; } = true;
@@ -94,10 +96,12 @@ public sealed class RmgUserPreferences
     public bool BalanceMicroBiomes { get; set; } = true;
     public bool BalancePowerUps { get; set; } = true;
     public bool BalanceArtifactsAndResources { get; set; } = true;
+    public bool BanImbaSpells { get; set; } = true;
 
     public bool EnableAiWeeklyResources { get; set; } = true;
     public bool EnableArtifactBuyerShop { get; set; } = true;
     public bool EnableRandomEvents { get; set; } = true;
+    public bool EnableWorldWeeks { get; set; } = true;
     public int RandomEventCount { get; set; } = 3;
     public bool EvPandorasBoxes { get; set; } = true;
     public bool EvLivingDecor { get; set; } = true;
@@ -151,6 +155,7 @@ public sealed class RmgUserPreferences
             ft.WanderingArmies = p.WanderingArmies;
             ft.PirateShips = p.PirateShips;
             ft.ExperimentalSchoolSkills = p.ExperimentalSchoolSkills;
+            ft.EnableBossHeroes = p.EnableBossHeroes;
             ft.NeutralTownsOverride = Math.Clamp(p.NeutralTownsOverride, -1, 16);
             ft.StarterWoodAndOre = p.StarterWoodAndOre;
             ft.StarterGoldMine = p.StarterGoldMine;
@@ -164,10 +169,11 @@ public sealed class RmgUserPreferences
             ft.StarterSkillSchool = p.StarterSkillSchool;
             ft.StarterArtifact = p.StarterArtifact;
 
-            bal = new BalanceOptions(p.EnforceBalance, p.MirrorNeutralTowns, p.BalanceMicroBiomes, p.BalancePowerUps, p.BalanceArtifactsAndResources);
+            bal = new BalanceOptions(p.EnforceBalance, p.MirrorNeutralTowns, p.BalanceMicroBiomes, p.BalancePowerUps, p.BalanceArtifactsAndResources, p.BanImbaSpells);
             sc.EnableAiWeeklyResources = p.EnableAiWeeklyResources;
             sc.EnableArtifactBuyerShop = p.EnableArtifactBuyerShop;
             sc.EnableRandomEvents = p.EnableRandomEvents;
+            sc.EnableWorldWeeks = p.EnableWorldWeeks;
             sc.RandomEventCount = Math.Clamp(p.RandomEventCount, 0, 15);
             sc.EvPandorasBoxes = p.EvPandorasBoxes;
             sc.EvLivingDecor = p.EvLivingDecor;
@@ -210,6 +216,7 @@ public sealed class RmgUserPreferences
                 WanderingArmies = ft.WanderingArmies,
                 PirateShips = ft.PirateShips,
                 ExperimentalSchoolSkills = ft.ExperimentalSchoolSkills,
+                EnableBossHeroes = ft.EnableBossHeroes,
                 NeutralTownsOverride = ft.NeutralTownsOverride,
                 StarterWoodAndOre = ft.StarterWoodAndOre,
                 StarterGoldMine = ft.StarterGoldMine,
@@ -227,9 +234,11 @@ public sealed class RmgUserPreferences
                 BalanceMicroBiomes = bal.BalanceMicroBiomes,
                 BalancePowerUps = bal.BalancePowerUps,
                 BalanceArtifactsAndResources = bal.BalanceArtifactsAndResources,
+                BanImbaSpells = bal.BanImbaSpells,
                 EnableAiWeeklyResources = sc.EnableAiWeeklyResources,
                 EnableArtifactBuyerShop = sc.EnableArtifactBuyerShop,
                 EnableRandomEvents = sc.EnableRandomEvents,
+                EnableWorldWeeks = sc.EnableWorldWeeks,
                 RandomEventCount = sc.RandomEventCount,
                 EvPandorasBoxes = sc.EvPandorasBoxes,
                 EvLivingDecor = sc.EvLivingDecor,
@@ -392,6 +401,7 @@ public sealed class FineTuningDialog : Form
         var chkAntiSteal = AddCheck(en ? "Anti-Steal Guards (guard stands directly on loot)" : "Режим «Антивор» (охрана прямо на клетке с лутом)", state.AntiStealGuards, Color.FromArgb(255, 200, 150));
         var chkWander = AddCheck(en ? "Wandering Neutral Armies (land & sea patrols)" : "Бродячие нейтральные армии (суша и море)", state.WanderingArmies, Color.FromArgb(255, 225, 130));
         var chkPirates = AddCheck(en ? "Pirate Ships & Sea Monsters (pirates, mermaids, sea monsters)" : "Пиратские корабли и морские твари (пираты, русалки, морские чудовища)", state.PirateShips, Color.FromArgb(135, 210, 255));
+        var chkBossHeroes = AddCheck(en ? "Neutral Hero-Bosses in Treasure Vaults (carrying droppable artifacts)" : "Нейтральные герои-боссы в сокровищницах (с артефактами в трофеях)", state.EnableBossHeroes, Color.FromArgb(255, 185, 110));
         var chkExpSkills = AddCheck(en ? "Non-standard skills in academies (beta)" : "Нестандартные навыки в академиях (бета)", state.ExperimentalSchoolSkills, Color.FromArgb(220, 185, 255));
 
         // 3. GUARANTEED STARTER OBJECTS PER PLAYER (saved in rmg_preferences.json!)
@@ -441,6 +451,7 @@ public sealed class FineTuningDialog : Form
             state.AntiStealGuards = chkAntiSteal.Checked;
             state.WanderingArmies = chkWander.Checked;
             state.PirateShips = chkPirates.Checked;
+            state.EnableBossHeroes = chkBossHeroes.Checked;
             state.ExperimentalSchoolSkills = chkExpSkills.Checked;
             state.StarterWoodAndOre = chkStWoodOre.Checked;
             state.StarterGoldMine = chkStGold.Checked;
@@ -539,9 +550,9 @@ public sealed class BalanceDialog : Form
         Result = current;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        Text = en ? "Balance Options" : "Настройки баланса";
-        Size = new Size(640, 380);
-        MinimumSize = new Size(520, 320);
+        Text = en ? "Multiplayer Balance Options (Fair PvP)" : "Настройки баланса (Мультиплеер / PvP)";
+        Size = new Size(700, 440);
+        MinimumSize = new Size(560, 360);
         FormBorderStyle = FormBorderStyle.Sizable;
         StartPosition = FormStartPosition.CenterParent;
         BackColor = Color.FromArgb(30, 35, 45);
@@ -577,11 +588,30 @@ public sealed class BalanceDialog : Form
             return cb;
         }
 
-        var chkMaster = AddChk(en ? "Enforce Symmetry & Balance (off = wild adventure)" : "Соблюдать баланс (выкл. = дикое приключение)", current.EnforceBalance, Color.FromArgb(245, 210, 130));
+        var lblMpBanner = new Label
+        {
+            Text = en
+                ? "⚔ Multiplayer & Fair PvP Mode — designed for competitive matches between players.\nLeave OFF for wild, unpredictable singleplayer adventures."
+                : "⚔ Режим для мультиплеера и честного PvP — уравнивает стартовые условия игроков.\nДля одиночной игры и дикого приключения оставьте выключенным.",
+            AutoSize = true,
+            ForeColor = Color.FromArgb(150, 210, 255),
+            BackColor = Color.FromArgb(36, 46, 62),
+            Padding = new Padding(10, 8, 10, 8),
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 0, 0, 10)
+        };
+        tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        tbl.Controls.Add(lblMpBanner);
+
+        var chkMaster = AddChk(en ? "Enforce Multiplayer Symmetry & Balance (off = wild adventure)" : "Включить мультиплеерный баланс (выкл. = дикое приключение)", current.EnforceBalance, Color.FromArgb(245, 210, 130));
         var chkTowns = AddChk(en ? "• Mirrored neutral town count" : "• Зеркальное количество нейтральных городов", current.MirrorNeutralTowns, Color.FromArgb(205, 212, 224), 16);
         var chkMicro = AddChk(en ? "• Equal mini-biomes per zone" : "• Равное количество мини-биомов по зонам", current.BalanceMicroBiomes, Color.FromArgb(205, 212, 224), 16);
         var chkPower = AddChk(en ? "• Equal power-ups & buildings" : "• Равное количество бонусов и усилений", current.BalancePowerUps, Color.FromArgb(205, 212, 224), 16);
         var chkLoot  = AddChk(en ? "• Equal artifact & resource budget" : "• Равный бюджет артефактов и ресурсов", current.BalanceArtifactsAndResources, Color.FromArgb(205, 212, 224), 16);
+        var chkSpells = AddChk(en
+            ? "• Ban imba PvP spells (Hypnotize, Berserk, Town Gate, Phantom Image, Vampiric Touch, Mass Slow, Phoenix...)"
+            : "• Запретить имба-заклинания (Гипноз, Берсерк, Городской портал, Фантом, Вампиризм, Масс. замедление, Феникс...)",
+            current.BanImbaSpells, Color.FromArgb(255, 195, 155), 16);
 
         void SyncEnabled()
         {
@@ -589,7 +619,7 @@ public sealed class BalanceDialog : Form
             // Keep Enabled = true because WinForms ignores ForeColor on disabled CheckBoxes
             // (rendering dark-gray/black text on our dark background). Use AutoCheck + readable muted ForeColor instead!
             Color c = on ? Color.FromArgb(240, 244, 250) : Color.FromArgb(150, 162, 182);
-            foreach (var sub in new[] { chkTowns, chkMicro, chkPower, chkLoot })
+            foreach (var sub in new[] { chkTowns, chkMicro, chkPower, chkLoot, chkSpells })
             {
                 sub.AutoCheck = on;
                 sub.ForeColor = c;
@@ -628,7 +658,8 @@ public sealed class BalanceDialog : Form
                 MirrorNeutralTowns: chkTowns.Checked,
                 BalanceMicroBiomes: chkMicro.Checked,
                 BalancePowerUps: chkPower.Checked,
-                BalanceArtifactsAndResources: chkLoot.Checked);
+                BalanceArtifactsAndResources: chkLoot.Checked,
+                BanImbaSpells: chkSpells.Checked);
         };
 
         var btnCancel = new Button
@@ -880,6 +911,7 @@ public sealed class ScriptsState
     public bool EnableAiWeeklyResources { get; set; } = true;
     public bool EnableArtifactBuyerShop { get; set; } = true;
     public bool EnableRandomEvents { get; set; } = true;
+    public bool EnableWorldWeeks { get; set; } = true;
     public int RandomEventCount { get; set; } = 3;
     public bool EvPandorasBoxes { get; set; } = true;
     public bool EvLivingDecor { get; set; } = true;
@@ -1079,10 +1111,23 @@ public sealed class ScriptsDialog : Form
         }
 
         var chkEvPandora = AddEvSubCheck(en ? "Pandora's Boxes (treasure, artifact, ambush, gamble, hero buff)" : "Шкатулки Пандоры (сокровище, артефакт, засада, сделка, бафф)", state.EvPandorasBoxes);
-        var chkEvDecor   = AddEvSubCheck(en ? "Living Decorations & Dwarven Sappers (bones, columns, farm, mushrooms, Bomb)" : "Живые декорации и подрывники (кости, колонны, ферма, грибы, Bomb)", state.EvLivingDecor);
+        var chkEvDecor   = AddEvSubCheck(en ? "Living Decorations (bones, gargoyle columns, farm raid, mushrooms, geysers)" : "Живые декорации (кости, колонны гаргулий, ферма, грибы, гейзеры)", state.EvLivingDecor);
         var chkEvRoad    = AddEvSubCheck(en ? "Roadside Encounters (hermit, highwaymen, altar, assassins, festival)" : "Дорожные встречи (отшельник, разбойники, алтарь, ассасины, ярмарка)", state.EvRoadside);
         var chkEvSeer    = AddEvSubCheck(en ? "Seer's Hut Mini-Quests (Alchemist exchange + Bounty Hunter contract)" : "Мини-квесты в Хижинах Провидцев (Алхимик + Охотник за головами)", state.EvSeerMiniQuests);
-        var chkEvCourier = AddEvSubCheck(en ? "World Courier News & Timed Center Pass Opening (Day 18–25)" : "Депеша гонца и таймерное открытие центра (день 18–25)", state.EvCourierAndPass);
+        var chkEvCourier = AddEvSubCheck(en ? "Organic Bomb Backdoors / Blocked-Pass Blasts (0–2 situational) & World Courier" : "Взрывные чёрные ходы / расчистка завалов (0–2 по ситуации) и депеша гонца", state.EvCourierAndPass);
+
+        var chkWorldWeeks = new CheckBox
+        {
+            Text = en
+                ? "Living World Events ('Month / Week of Gold Rush, Rich Harvest, Arcane Convergence, Dark Eclipse...')"
+                : "Живые мировые события («Месяц / Неделя Золотой лихорадки, Урожая, Прилива, Затмения...»)",
+            AutoSize = true,
+            Checked = state.EnableWorldWeeks,
+            ForeColor = Color.FromArgb(170, 235, 195),
+            Margin = new Padding(4, 8, 4, 4)
+        };
+        tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        tbl.Controls.Add(chkWorldWeeks);
 
         void SyncEvEnabled()
         {
@@ -1164,6 +1209,7 @@ public sealed class ScriptsDialog : Form
             state.EnableAiWeeklyResources = chkAiRes.Checked;
             state.EnableArtifactBuyerShop = chkShop.Checked;
             state.EnableRandomEvents = chkRandomEv.Checked;
+            state.EnableWorldWeeks = chkWorldWeeks.Checked;
             state.RandomEventCount = trkEvCnt.Value;
             state.EvPandorasBoxes = chkEvPandora.Checked;
             state.EvLivingDecor = chkEvDecor.Checked;

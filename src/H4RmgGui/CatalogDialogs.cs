@@ -1,4 +1,5 @@
 using H4Core.Data;
+using H4Core.Maps;
 using H4Rmg.Catalog;
 
 namespace H4RmgGui;
@@ -12,8 +13,9 @@ public sealed class BiomeSelectorDialog : Form
     public HashSet<string> EnabledBaseIds { get; }
     public HashSet<string> EnabledMicroIds { get; }
 
-    public BiomeSelectorDialog(HashSet<string>? initialBase, HashSet<string>? initialMicro)
+    public BiomeSelectorDialog(HashSet<string>? initialBase, HashSet<string>? initialMicro, H4Language lang = H4Language.Russian)
     {
+        bool en = lang == H4Language.English;
         EnabledBaseIds = initialBase != null
             ? new HashSet<string>(initialBase)
             : H4BiomeRegistry.BaseBiomes.Select(b => b.Id).ToHashSet();
@@ -23,7 +25,9 @@ public sealed class BiomeSelectorDialog : Form
 
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        Text = $"Выбор биомов ({H4BiomeRegistry.BaseBiomes.Length} базовых + {H4MicroBiomeRegistry.All.Length} мини-биомов)";
+        Text = en
+            ? $"Biomes Selector ({H4BiomeRegistry.BaseBiomes.Length} Base + {H4MicroBiomeRegistry.All.Length} Mini-Biomes)"
+            : $"Выбор биомов ({H4BiomeRegistry.BaseBiomes.Length} базовых + {H4MicroBiomeRegistry.All.Length} мини-биомов)";
         Size = new Size(920, 660);
         MinimumSize = new Size(760, 520);
         StartPosition = FormStartPosition.CenterParent;
@@ -34,17 +38,19 @@ public sealed class BiomeSelectorDialog : Form
         var tabs = new TabControl { Dock = DockStyle.Fill };
         Controls.Add(tabs);
 
-        // Tab 1: 31 Base Biomes
-        var tabBase = new TabPage($"Базовые биомы ({H4BiomeRegistry.BaseBiomes.Length})")
+        // Tab 1: Base Biomes
+        var tabBase = new TabPage(en ? $"Base Biomes ({H4BiomeRegistry.BaseBiomes.Length})" : $"Базовые биомы ({H4BiomeRegistry.BaseBiomes.Length})")
         {
             BackColor = Color.FromArgb(30, 35, 45),
             ForeColor = Color.White,
             Padding = new Padding(8)
         };
-        var lvBase = BuildListView(["Биом", "Почвы", "Деревья, скалы и декорации"]);
+        var lvBase = BuildListView(en ? ["Biome", "Terrains", "Trees, Rocks & Decor"] : ["Биом", "Почвы", "Деревья, скалы и декорации"]);
         foreach (var b in H4BiomeRegistry.BaseBiomes)
         {
-            string desc = $"Деревья: {string.Join(", ", b.TreePools)}; Акценты: {string.Join(", ", b.AccentDecorPools)}; Горы: {string.Join(", ", b.MountainPools)}";
+            string desc = en
+                ? $"Trees: {string.Join(", ", b.TreePools)}; Accents: {string.Join(", ", b.AccentDecorPools)}; Mountains: {string.Join(", ", b.MountainPools)}"
+                : $"Деревья: {string.Join(", ", b.TreePools)}; Акценты: {string.Join(", ", b.AccentDecorPools)}; Горы: {string.Join(", ", b.MountainPools)}";
             var item = new ListViewItem([b.Name, $"{b.PrimaryTerrain} + {b.SecondaryTerrain}", desc])
             {
                 Tag = b.Id,
@@ -52,20 +58,22 @@ public sealed class BiomeSelectorDialog : Form
             };
             lvBase.Items.Add(item);
         }
-        tabBase.Controls.Add(WrapListWithToolbar(lvBase, EnabledBaseIds));
+        tabBase.Controls.Add(WrapListWithToolbar(lvBase, EnabledBaseIds, en));
         tabs.TabPages.Add(tabBase);
 
-        // Tab 2: 150 Micro-Biomes
-        var tabMicro = new TabPage($"Мини-биомы ({H4MicroBiomeRegistry.All.Length})")
+        // Tab 2: Micro-Biomes
+        var tabMicro = new TabPage(en ? $"Mini-Biomes ({H4MicroBiomeRegistry.All.Length})" : $"Мини-биомы ({H4MicroBiomeRegistry.All.Length})")
         {
             BackColor = Color.FromArgb(30, 35, 45),
             ForeColor = Color.White,
             Padding = new Padding(8)
         };
-        var lvMicro = BuildListView(["Мини-биом", "Категория / Стиль", "Почва, постройки и декор"]);
+        var lvMicro = BuildListView(en ? ["Mini-Biome", "Category / Style", "Ground, Buildings & Decor"] : ["Мини-биом", "Категория / Стиль", "Почва, постройки и декор"]);
         foreach (var m in H4MicroBiomeRegistry.All)
         {
-            string desc = $"{m.GroundBrush} | Объекты: {string.Join(", ", m.BuildingTags)} | Декор: {m.BorderDecor}, {m.AccentDecor} | Охрана ~{m.GuardValue}";
+            string desc = en
+                ? $"{m.GroundBrush} | Objects: {string.Join(", ", m.BuildingTags)} | Decor: {m.BorderDecor}, {m.AccentDecor} | Guard ~{m.GuardValue}"
+                : $"{m.GroundBrush} | Объекты: {string.Join(", ", m.BuildingTags)} | Декор: {m.BorderDecor}, {m.AccentDecor} | Охрана ~{m.GuardValue}";
             var item = new ListViewItem([m.Name, $"{m.Category} ({m.Style})", desc])
             {
                 Tag = m.Id,
@@ -73,7 +81,7 @@ public sealed class BiomeSelectorDialog : Form
             };
             lvMicro.Items.Add(item);
         }
-        tabMicro.Controls.Add(WrapListWithToolbar(lvMicro, EnabledMicroIds));
+        tabMicro.Controls.Add(WrapListWithToolbar(lvMicro, EnabledMicroIds, en));
         tabs.TabPages.Add(tabMicro);
 
         // Bottom OK/Cancel
@@ -87,9 +95,9 @@ public sealed class BiomeSelectorDialog : Form
         };
         Controls.Add(bottom);
 
-        var btnOk = CreateBtn("Применить", Color.FromArgb(46, 152, 82), () => { });
+        var btnOk = CreateBtn(en ? "Apply" : "Применить", Color.FromArgb(46, 152, 82), () => { });
         btnOk.DialogResult = DialogResult.OK;
-        var btnCancel = CreateBtn("Отмена", Color.FromArgb(60, 68, 84), () => { });
+        var btnCancel = CreateBtn(en ? "Cancel" : "Отмена", Color.FromArgb(60, 68, 84), () => { });
         btnCancel.DialogResult = DialogResult.Cancel;
         bottom.Controls.Add(btnOk);
         bottom.Controls.Add(btnCancel);
@@ -122,14 +130,15 @@ public sealed class BiomeSelectorDialog : Form
         return lv;
     }
 
-    private Control WrapListWithToolbar(ListView lv, HashSet<string> targetSet)
+    private Control WrapListWithToolbar(ListView lv, HashSet<string> targetSet, bool en)
     {
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(0, 0, 0, 6) };
-        var lblCount = new Label { Text = $"Включено: {targetSet.Count} / {lv.Items.Count}", AutoSize = true, Margin = new Padding(8, 6, 8, 4), ForeColor = Color.Gold };
+        string CntFmt() => en ? $"Enabled: {targetSet.Count} / {lv.Items.Count}" : $"Включено: {targetSet.Count} / {lv.Items.Count}";
+        var lblCount = new Label { Text = CntFmt(), AutoSize = true, Margin = new Padding(8, 6, 8, 4), ForeColor = Color.Gold };
 
         lv.ItemChecked += (_, e) =>
         {
@@ -137,17 +146,17 @@ public sealed class BiomeSelectorDialog : Form
             {
                 if (e.Item.Checked) targetSet.Add(id);
                 else targetSet.Remove(id);
-                lblCount.Text = $"Включено: {targetSet.Count} / {lv.Items.Count}";
+                lblCount.Text = CntFmt();
             }
         };
 
-        bar.Controls.Add(CreateBtn("Выбрать все", Color.FromArgb(56, 64, 80), () =>
+        bar.Controls.Add(CreateBtn(en ? "Select All" : "Выбрать все", Color.FromArgb(56, 64, 80), () =>
         {
             lv.BeginUpdate();
             foreach (ListViewItem it in lv.Items) it.Checked = true;
             lv.EndUpdate();
         }));
-        bar.Controls.Add(CreateBtn("Снять все", Color.FromArgb(56, 64, 80), () =>
+        bar.Controls.Add(CreateBtn(en ? "Clear All" : "Снять все", Color.FromArgb(56, 64, 80), () =>
         {
             lv.BeginUpdate();
             foreach (ListViewItem it in lv.Items) it.Checked = false;
@@ -186,8 +195,9 @@ public sealed class ArtifactSelectorDialog : Form
 {
     public HashSet<int>? AllowedArtifactIds { get; private set; } // null = game default
 
-    public ArtifactSelectorDialog(IReadOnlyList<H4ArtifactDef> artifacts, HashSet<int>? currentAllowed)
+    public ArtifactSelectorDialog(IReadOnlyList<H4ArtifactDef> artifacts, HashSet<int>? currentAllowed, H4Language lang = H4Language.Russian)
     {
+        bool en = lang == H4Language.English;
         int maxCount = Math.Min(248, artifacts.Count);
         var working = currentAllowed != null
             ? new HashSet<int>(currentAllowed)
@@ -196,7 +206,9 @@ public sealed class ArtifactSelectorDialog : Form
 
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        Text = $"Артефакты ({maxCount} шт. из базы игры — белый/чёрный список)";
+        Text = en
+            ? $"Artifacts ({maxCount} from game database — Whitelist / Blacklist)"
+            : $"Артефакты ({maxCount} шт. из базы игры — белый/чёрный список)";
         Size = new Size(860, 650);
         MinimumSize = new Size(700, 500);
         StartPosition = FormStartPosition.CenterParent;
@@ -213,7 +225,9 @@ public sealed class ArtifactSelectorDialog : Form
         var topBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(0, 0, 0, 6) };
         var chkCustom = new CheckBox
         {
-            Text = "Use custom artifact whitelist (unbans campaign & expansion artifacts)",
+            Text = en
+                ? "Use custom artifact whitelist (unbans campaign & expansion artifacts)"
+                : "Использовать свой список артефактов (разблокирует сюжетные и из дополнений)",
             AutoSize = true,
             Checked = useCustom,
             ForeColor = Color.Gold,
@@ -222,7 +236,7 @@ public sealed class ArtifactSelectorDialog : Form
         var txtSearch = new TextBox
         {
             Width = 190,
-            PlaceholderText = "Search artifact...",
+            PlaceholderText = en ? "Search artifact..." : "Поиск артефакта...",
             BackColor = Color.FromArgb(44, 50, 62),
             ForeColor = Color.White,
             BorderStyle = BorderStyle.FixedSingle,
@@ -241,10 +255,10 @@ public sealed class ArtifactSelectorDialog : Form
             ForeColor = Color.FromArgb(20, 24, 32)
         };
         lv.Columns.Add("ID", 55);
-        lv.Columns.Add("Название артефакта", 280);
-        lv.Columns.Add("Класс / Тир", 140);
-        lv.Columns.Add("Слот", 130);
-        lv.Columns.Add("Цена (золото)", 110);
+        lv.Columns.Add(en ? "Artifact Name" : "Название артефакта", 280);
+        lv.Columns.Add(en ? "Class / Tier" : "Класс / Тир", 140);
+        lv.Columns.Add(en ? "Slot" : "Слот", 130);
+        lv.Columns.Add(en ? "Cost (Gold)" : "Цена (золото)", 110);
         lv.SizeChanged += (_, _) =>
         {
             int avail = Math.Max(420, lv.ClientSize.Width - 24);
@@ -277,7 +291,7 @@ public sealed class ArtifactSelectorDialog : Form
             }
             lv.EndUpdate();
             suppress = false;
-            lblCount.Text = $"Разрешено: {working.Count} / {maxCount}";
+            lblCount.Text = en ? $"Allowed: {working.Count} / {maxCount}" : $"Разрешено: {working.Count} / {maxCount}";
         }
 
         lv.ItemChecked += (_, e) =>
@@ -286,7 +300,7 @@ public sealed class ArtifactSelectorDialog : Form
             if (e.Item.Checked) working.Add(id);
             else working.Remove(id);
             chkCustom.Checked = true;
-            lblCount.Text = $"Разрешено: {working.Count} / {maxCount}";
+            lblCount.Text = en ? $"Allowed: {working.Count} / {maxCount}" : $"Разрешено: {working.Count} / {maxCount}";
         };
 
         txtSearch.TextChanged += (_, _) => RefreshList(txtSearch.Text.Trim());
@@ -301,13 +315,13 @@ public sealed class ArtifactSelectorDialog : Form
 
         topBar.Controls.Add(chkCustom);
         topBar.Controls.Add(txtSearch);
-        topBar.Controls.Add(MakeBtn("Включить ВСЕ (вкл. сюжетные)", Color.FromArgb(48, 128, 215), () =>
+        topBar.Controls.Add(MakeBtn(en ? "Enable ALL (incl. campaign)" : "Включить ВСЕ (вкл. сюжетные)", Color.FromArgb(48, 128, 215), () =>
         {
             chkCustom.Checked = true;
             working = Enumerable.Range(0, maxCount).ToHashSet();
             RefreshList(txtSearch.Text.Trim());
         }));
-        topBar.Controls.Add(MakeBtn("Снять все", Color.FromArgb(65, 72, 88), () =>
+        topBar.Controls.Add(MakeBtn(en ? "Clear All" : "Снять все", Color.FromArgb(65, 72, 88), () =>
         {
             chkCustom.Checked = true;
             working.Clear();
@@ -319,12 +333,12 @@ public sealed class ArtifactSelectorDialog : Form
         layout.Controls.Add(lv, 0, 1);
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
-        var btnOk = MakeBtn("Применить", Color.FromArgb(46, 152, 82), () =>
+        var btnOk = MakeBtn(en ? "Apply" : "Применить", Color.FromArgb(46, 152, 82), () =>
         {
             AllowedArtifactIds = chkCustom.Checked ? working : null;
         });
         btnOk.DialogResult = DialogResult.OK;
-        var btnCancel = MakeBtn("Отмена", Color.FromArgb(60, 68, 84), () => { });
+        var btnCancel = MakeBtn(en ? "Cancel" : "Отмена", Color.FromArgb(60, 68, 84), () => { });
         btnCancel.DialogResult = DialogResult.Cancel;
         bottom.Controls.Add(btnOk);
         bottom.Controls.Add(btnCancel);
@@ -344,23 +358,23 @@ public sealed class BuildingSelectorDialog : Form
 {
     public HashSet<string> EnabledBuildings { get; }
 
-    public static readonly (string Key, string Category, string Desc)[] SpecialLandmarks =
+    public static readonly (string Key, string CategoryRu, string CategoryEn, string DescRu, string DescEn)[] SpecialLandmarks =
     [
-        ("Gold Mine",           "Шахта",      "Золотая шахта (+1000 золота/день)"),
-        ("Sawmill",             "Шахта",      "Лесопилка (+2 дерева/день)"),
-        ("Ore Pit",             "Шахта",      "Рудная шахта (+2 руды/день)"),
-        ("Crystal Mine",        "Шахта",      "Кристальная шахта (+1 кристалл/день)"),
-        ("Sulfur Mine",         "Шахта",      "Серная шахта (+1 сера/день)"),
-        ("Alchemist Lab",       "Шахта",      "Лаборатория алхимика (+1 ртуть/день)"),
-        ("Gem Mine",            "Шахта",      "Шахта самоцветов (+1 самоцвет/день)"),
-        ("Water Wheel",         "Недельный",  "Водяная мельница на реке (еженедельное золото)"),
-        ("Weekly Generators",   "Недельный",  "Кристальный сад, Яма бесов, Сад лепреконов, Хижина дровосека, Гильдия шахтёров"),
-        ("Skill Schools",       "Обучение",   "Университет магии, Военный колледж, Библиотека, Гильдия ветеранов, Хижина ведьмы"),
-        ("Outdoor Mage Guilds", "Магия",      "Уличные Гильдии Магов (Жизнь/Порядок/Смерть/Хаос/Природа, из дополнений)"),
-        ("Prisons",             "Герои",      "Тюрьмы с пленными героями (уровень скалируется от расстояния до города)"),
-        ("Obelisks",            "Разведка",   "Обелиски (золотые и чёрные)"),
-        ("Magi Hut & Eye",      "Разведка",   "Парные Хижины и Глаза Мага на богатые мини-биомы/обелиски/реликвии"),
-        ("Lighthouses",         "Море",       "Маяки на побережье (+ход на море)")
+        ("Gold Mine",           "Шахта",     "Mine",     "Золотая шахта (+1000 золота/день)",                                    "Gold Mine (+1,000 Gold/day)"),
+        ("Sawmill",             "Шахта",     "Mine",     "Лесопилка (+2 дерева/день)",                                           "Sawmill (+2 Wood/day)"),
+        ("Ore Pit",             "Шахта",     "Mine",     "Рудная шахта (+2 руды/день)",                                          "Ore Pit (+2 Ore/day)"),
+        ("Crystal Mine",        "Шахта",     "Mine",     "Кристальная шахта (+1 кристалл/день)",                                 "Crystal Mine (+1 Crystal/day)"),
+        ("Sulfur Mine",         "Шахта",     "Mine",     "Серная шахта (+1 сера/день)",                                          "Sulfur Mine (+1 Sulfur/day)"),
+        ("Alchemist Lab",       "Шахта",     "Mine",     "Лаборатория алхимика (+1 ртуть/день)",                                 "Alchemist's Lab (+1 Mercury/day)"),
+        ("Gem Mine",            "Шахта",     "Mine",     "Шахта самоцветов (+1 самоцвет/день)",                                  "Gem Mine (+1 Gem/day)"),
+        ("Water Wheel",         "Недельный", "Weekly",   "Водяная мельница на реке (еженедельное золото)",                       "Riverside Water Wheel (weekly Gold)"),
+        ("Weekly Generators",   "Недельный", "Weekly",   "Кристальный сад, Яма бесов, Сад лепреконов, Хижина дровосека, Гильдия шахтёров", "Crystal Garden, Imp Pit, Leprechaun, Woodcutter's Cottage, Miner's Guild"),
+        ("Skill Schools",       "Обучение",  "Training", "Университет магии, Военный колледж, Библиотека, Гильдия ветеранов, Хижина ведьмы", "Magic University, War College, Library, Veteran's Guild, Witch's Hut"),
+        ("Outdoor Mage Guilds", "Магия",     "Magic",    "Уличные Гильдии Магов (Жизнь/Порядок/Смерть/Хаос/Природа)",            "Outdoor Mage Guilds (Life/Order/Death/Chaos/Nature conservatories)"),
+        ("Prisons",             "Герои",     "Heroes",   "Тюрьмы с пленными героями (уровень скалируется от расстояния до города)", "Prisons with captive heroes (level scales with distance from town)"),
+        ("Obelisks",            "Разведка",  "Scouting", "Обелиски (золотые и чёрные)",                                          "Obelisks (Gold & Black)"),
+        ("Magi Hut & Eye",      "Разведка",  "Scouting", "Парные Хижины и Глаза Мага на богатые мини-биомы/обелиски/реликвии",   "Paired Hut & Eye of the Magi revealing mini-biomes, obelisks & relics"),
+        ("Lighthouses",         "Море",      "Sea",      "Маяки на побережье (+ход на море)",                                    "Coastal Lighthouses (+sea movement)")
     ];
 
     public static HashSet<string> CreateAllEnabledSet()
@@ -373,8 +387,9 @@ public sealed class BuildingSelectorDialog : Form
         return set;
     }
 
-    public BuildingSelectorDialog(HashSet<string>? initial)
+    public BuildingSelectorDialog(HashSet<string>? initial, H4Language lang = H4Language.Russian)
     {
+        bool en = lang == H4Language.English;
         EnabledBuildings = initial != null
             ? new HashSet<string>(initial)
             : CreateAllEnabledSet();
@@ -384,7 +399,9 @@ public sealed class BuildingSelectorDialog : Form
 
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        Text = $"Выбор зданий, шахт, банков и жилищ ({totalAll} объектов)";
+        Text = en
+            ? $"Buildings, Mines, Banks & Dwellings ({totalAll} objects)"
+            : $"Выбор зданий, шахт, банков и жилищ ({totalAll} объектов)";
         Size = new Size(880, 620);
         MinimumSize = new Size(700, 480);
         StartPosition = FormStartPosition.CenterParent;
@@ -434,7 +451,7 @@ public sealed class BuildingSelectorDialog : Form
             void UpdateTabCount()
             {
                 int on = lv.Items.Cast<ListViewItem>().Count(i => i.Checked);
-                lblCount.Text = $"Включено: {on} / {lv.Items.Count}";
+                lblCount.Text = en ? $"Enabled: {on} / {lv.Items.Count}" : $"Включено: {on} / {lv.Items.Count}";
             }
             UpdateTabCount();
 
@@ -455,14 +472,14 @@ public sealed class BuildingSelectorDialog : Form
             }
 
             var topBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-            topBar.Controls.Add(MakeBtn("Выбрать все", Color.FromArgb(48, 128, 215), () =>
+            topBar.Controls.Add(MakeBtn(en ? "Select All" : "Выбрать все", Color.FromArgb(48, 128, 215), () =>
             {
                 suppress = true;
                 foreach (ListViewItem it in lv.Items) { it.Checked = true; EnabledBuildings.Add((string)it.Tag!); }
                 suppress = false;
                 UpdateTabCount();
             }));
-            topBar.Controls.Add(MakeBtn("Снять все", Color.FromArgb(65, 72, 88), () =>
+            topBar.Controls.Add(MakeBtn(en ? "Clear All" : "Снять все", Color.FromArgb(65, 72, 88), () =>
             {
                 suppress = true;
                 foreach (ListViewItem it in lv.Items) { it.Checked = false; EnabledBuildings.Remove((string)it.Tag!); }
@@ -476,17 +493,25 @@ public sealed class BuildingSelectorDialog : Form
             return page;
         }
 
-        tabs.TabPages.Add(BuildTab($"Усиления ({H4ObjectCatalog.PowerUpBuildings.Length})", "Здание", "Ценность", "Эффект / Описание",
-            H4ObjectCatalog.PowerUpBuildings.Select(b => (b.Name, b.Name, b.Value.ToString(), H4ObjectCatalog.GetBuildingDescription(b.Name)))));
+        tabs.TabPages.Add(BuildTab(
+            en ? $"Power-Ups ({H4ObjectCatalog.PowerUpBuildings.Length})" : $"Усиления ({H4ObjectCatalog.PowerUpBuildings.Length})",
+            en ? "Building" : "Здание", en ? "Value" : "Ценность", en ? "Effect / Description" : "Эффект / Описание",
+            H4ObjectCatalog.PowerUpBuildings.Select(b => (b.Name, b.Name, b.Value.ToString(), en ? $"{b.TypeName} ({b.SubTypeName})" : H4ObjectCatalog.GetBuildingDescription(b.Name)))));
 
-        tabs.TabPages.Add(BuildTab($"Банки существ ({H4ObjectCatalog.CreatureBanks.Length})", "Банк существ", "Ценность", "Описание",
-            H4ObjectCatalog.CreatureBanks.Select(b => (b.Name, b.Name, b.Value.ToString(), $"Банк существ ({b.SubTypeName})"))));
+        tabs.TabPages.Add(BuildTab(
+            en ? $"Creature Banks ({H4ObjectCatalog.CreatureBanks.Length})" : $"Банки существ ({H4ObjectCatalog.CreatureBanks.Length})",
+            en ? "Creature Bank" : "Банк существ", en ? "Value" : "Ценность", en ? "Description" : "Описание",
+            H4ObjectCatalog.CreatureBanks.Select(b => (b.Name, b.Name, b.Value.ToString(), en ? $"Creature Bank ({b.SubTypeName})" : $"Банк существ ({b.SubTypeName})"))));
 
-        tabs.TabPages.Add(BuildTab($"Шахты и объекты ({SpecialLandmarks.Length})", "Объект", "Тип", "Описание",
-            SpecialLandmarks.Select(s => (s.Key, s.Key, s.Category, s.Desc))));
+        tabs.TabPages.Add(BuildTab(
+            en ? $"Mines & Landmarks ({SpecialLandmarks.Length})" : $"Шахты и объекты ({SpecialLandmarks.Length})",
+            en ? "Object" : "Объект", en ? "Type" : "Тип", en ? "Description" : "Описание",
+            SpecialLandmarks.Select(s => (s.Key, s.Key, en ? s.CategoryEn : s.CategoryRu, en ? s.DescEn : s.DescRu))));
 
-        tabs.TabPages.Add(BuildTab($"Жилища / Dwellings ({H4ObjectCatalog.SpecificDwellings.Length})", "Жилище", "Ранг / Биом", "Существо",
-            H4ObjectCatalog.SpecificDwellings.Select(d => (d.DefName, d.DefName.Replace("creature generators.", ""), $"Ур.{d.Level} ({d.Theme})", d.SubTypeName.Replace("_dwelling", "")))));
+        tabs.TabPages.Add(BuildTab(
+            en ? $"Dwellings ({H4ObjectCatalog.SpecificDwellings.Length})" : $"Жилища / Dwellings ({H4ObjectCatalog.SpecificDwellings.Length})",
+            en ? "Dwelling" : "Жилище", en ? "Tier / Biome" : "Ранг / Биом", en ? "Creature" : "Существо",
+            H4ObjectCatalog.SpecificDwellings.Select(d => (d.DefName, d.DefName.Replace("creature generators.", ""), en ? $"Tier {d.Level} ({d.Theme})" : $"Ур.{d.Level} ({d.Theme})", d.SubTypeName.Replace("_dwelling", "")))));
 
         var bottom = new FlowLayoutPanel
         {
@@ -495,9 +520,9 @@ public sealed class BuildingSelectorDialog : Form
         };
         Controls.Add(bottom);
 
-        var btnOk = new Button { Text = "Apply", AutoSize = true, Padding = new Padding(14, 6, 14, 6), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(46, 152, 82), ForeColor = Color.White, DialogResult = DialogResult.OK };
+        var btnOk = new Button { Text = en ? "Apply" : "Применить", AutoSize = true, Padding = new Padding(14, 6, 14, 6), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(46, 152, 82), ForeColor = Color.White, DialogResult = DialogResult.OK };
         btnOk.FlatAppearance.BorderSize = 0;
-        var btnCancel = new Button { Text = "Cancel", AutoSize = true, Padding = new Padding(12, 6, 12, 6), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(60, 68, 84), ForeColor = Color.White, DialogResult = DialogResult.Cancel };
+        var btnCancel = new Button { Text = en ? "Cancel" : "Отмена", AutoSize = true, Padding = new Padding(12, 6, 12, 6), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(60, 68, 84), ForeColor = Color.White, DialogResult = DialogResult.Cancel };
         btnCancel.FlatAppearance.BorderSize = 0;
         bottom.Controls.Add(btnOk);
         bottom.Controls.Add(btnCancel);

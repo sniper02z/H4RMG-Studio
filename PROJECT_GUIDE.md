@@ -1,4 +1,4 @@
-# H4RMG Studio (`v1.20`) — Architecture & Developer Guide
+# H4RMG Studio (`v1.22`) — Architecture & Developer Guide
 
 A modern **Random Map Generator (RMG)** and **Windows Desktop Studio GUI** for **Heroes of Might and Magic IV**, supporting both major editions:
 - **HoMM 4 Complete (Winds of War)**
@@ -45,12 +45,12 @@ H4RMG-Studio/
 │   │       ├── H4MapGenerator.Rivers.cs       # Tributary hydrology, cliff waterfalls, dry-shore shipyard validator
 │   │       ├── H4MapGenerator.MicroBiomes.cs  # Chained shared-wall micro-biomes, stone forts & fence pens
 │   │       ├── H4MapGenerator.Underground.cs  # Underground Z=1 (branching labyrinth / pocket caves + mega-dungeon)
-│   │       ├── H4MapGenerator.Events.cs       # Dynamic victory modes, RPG events, sealed bomb vault, BFS pruner
+│   │       ├── H4MapGenerator.Events.cs       # Dynamic victory modes, RPG events, organic bomb backdoors, world weeks, BFS pruner
 │   │       └── H4MapGenerator.Showcases.cs    # Visual QA showcases & compact QA TestBench generator
 │   ├── H4Cli/Program.cs                       # CLI tool (batch generation, .h4r/.h4c inspection, qa-bench)
 │   └── H4RmgGui/                              # Windows Desktop GUI (WinForms, .NET 10, PerMonitorV2 HiDPI)
 │       ├── MainForm.cs                        # Main studio window (players, geography, style, alliances, EN/RU)
-│       ├── MapPreviewRenderer.cs              # 2D square minimap preview (matches HoMM 4 orientation, Z=0 & Z=1)
+│       ├── MapPreviewRenderer.cs              # Interactive 2D minimap preview (portal links, bosses, hover inspection, Z=0 & Z=1)
 │       ├── SettingsDialogs.cs                 # Fine-Tuning sliders, 11 starter guarantees, balance, scripts, alliances
 │       └── CatalogDialogs.cs                  # Biome, Building, Artifact, and Artifact Buyer price dialogs
 ├── templates/                                 # Editable JSON map templates, artifact_prices.json, spawn_weights.json

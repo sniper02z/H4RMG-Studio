@@ -7,7 +7,7 @@ namespace H4Rmg.Engine;
 
 public sealed partial class H4MapGenerator
 {
-    private void StampMicroBiome(
+    private int StampMicroBiome(
         H4Map map, H4TerrainLayer layer, H4GridGeometry geom,
         bool[,] occupied, bool[,] blocked, bool[,] roadMask,
         H4MicroBiomeSpec spec, int cx, int cy, int r, int? borderGateColor,
@@ -527,6 +527,7 @@ public sealed partial class H4MapGenerator
             map.Objects.Add(H4BiomeRegistry.InstantiateDecor(spec.AccentDecor, rng, ax, ay));
             occupied[ax, ay] = true;
         }
+        return entryAngleSector;
     }
 
 }

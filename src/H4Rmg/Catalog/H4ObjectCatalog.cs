@@ -1408,6 +1408,162 @@ public static class H4ObjectCatalog
         return army;
     }
 
+    // Verified exact heroes4.exe engine spell IDs (0..187) banned in Fair Multiplayer / Competitive PvP mode:
+    // 6=Berserk, 18=Phantom Image (clone), 54=Hand of Death, 62=Hypnotize, 96=Mass Slow,
+    // 126=Raise Vampires, 130=Cat Reflexes, 137=Sanctuary, 171=Summon Phoenix,
+    // 176=Summon Water Elemental, 181=Town Gate, 182=Vampiric Touch, 184=Water Walk
+    public static readonly int[] MultiplayerBannedSpellIds =
+        [6, 18, 54, 62, 96, 126, 130, 137, 171, 176, 181, 182, 184];
+
+    /// <summary>
+    /// Builds the verified 24-byte (188-bit) HoMM 4 spell availability bitmask with multiplayer-broken spells cleared (0).
+    /// </summary>
+    public static byte[] BuildMultiplayerSpellMask()
+    {
+        var mask = new byte[24];
+        for (int i = 0; i < 23; i++) mask[i] = 0xFF;
+        mask[23] = 0x0F; // bits 184..187 = 1, upper nibble 0 (188 total spells)
+        foreach (int id in MultiplayerBannedSpellIds)
+        {
+            if (id >= 0 && id < 188)
+                mask[id / 8] &= (byte)~(1 << (id % 8));
+        }
+        return mask;
+    }
+
+    /// <summary>
+    /// Creates a themed Neutral Hero-Boss guarding a Treasure Vault or Frontier Arena:
+    /// custom RU/EN name, class-matched skills (36 bytes), known spellbook (24 bytes),
+    /// 2..3 slot-matched equipped Major/Relic artifacts (which drop to the victorious hero!), and elite escort stacks!
+    /// </summary>
+    public static H4ArmyObject CreateNeutralBossHero(
+        H4GameDatabase db, Random rng, int x, int y, int z,
+        int level, double guardMult, H4Terrain terrain,
+        HashSet<int>? allowedArtifactIds, bool isEquilibris, double artifactMult, bool ru)
+    {
+        string theme = InferBiomeTheme(terrain);
+        int archetype = theme switch
+        {
+            "Death"    => 0,
+            "Volcanic" or "Swamp" => 1,
+            "Desert"   => 2,
+            "Life"     => 3,
+            "Magic" or "Snow" => 4,
+            "Forest"   => 5,
+            _          => rng.Next(6)
+        };
+
+        (string NameRu, string NameEn, byte HeroClass, (int Skill, byte Rank)[] Skills, int[] Spells, (ushort Cid, int BaseCnt)[] Escort) spec = archetype switch
+        {
+            0 => ("Архилич Малгор", "Archlich Malgor", 5, // Necromancer
+                  [(1, 2), (6, 4), (27, 3), (28, 3), (29, 4), (14, 2)],
+                  [23, 63, 43, 147],
+                  [(7, 2), (61, 7), (25, 14)]),
+            1 => ("Пиромант Игнис", "Pyromancer Ignis", 7, // Sorcerer
+                  [(1, 2), (7, 4), (30, 3), (31, 4), (32, 3)],
+                  [39, 43, 66, 65, 17, 26],
+                  [(6, 2), (19, 6), (43, 7)]),
+            2 => ("Вождь Коргат", "Warlord Korgath", 10, // Barbarian
+                  [(0, 3), (1, 4), (9, 3), (10, 3), (12, 4), (14, 4)],
+                  [],
+                  [(4, 2), (13, 6), (56, 6)]),
+            3 => ("Паладин Аврелий", "Paladin Aurelius", 0, // Knight
+                  [(0, 3), (1, 3), (10, 3), (11, 3), (12, 3), (4, 3), (21, 3)],
+                  [10, 53, 30, 133],
+                  [(1, 2), (10, 4), (12, 12)]),
+            4 => ("Архимаг Вейрон", "Archmage Veyron", 3, // Mage
+                  [(1, 2), (5, 4), (24, 3), (25, 4), (26, 3)],
+                  [27, 63, 11, 178, 147],
+                  [(57, 2), (24, 7), (42, 6)]),
+            _ => ("Друид Сильван", "Elder Druid Silvanus", 9, // Druid
+                  [(1, 2), (8, 4), (33, 3), (34, 3), (35, 4), (13, 2)],
+                  [3, 33, 164, 10],
+                  [(21, 2), (60, 7), (28, 8)])
+        };
+
+        var skills = new byte[36];
+        Array.Fill(skills, (byte)0xFF);
+        foreach (var (sk, rank) in spec.Skills)
+            if (sk >= 0 && sk < 36) skills[sk] = rank;
+
+        var spellMask = new byte[24];
+        foreach (int sp in spec.Spells)
+            if (sp >= 0 && sp < 188) spellMask[sp / 8] |= (byte)(1 << (sp % 8));
+
+        // Equip 2..3 slot-matched Major/Relic artifacts (never cursed Fizbin 69 or Grail 231!)
+        var equipped = new ushort?[14];
+        if (artifactMult > 0.001)
+        {
+            var candidates = H4ArtifactCatalog.All
+                .Where(a => (!a.IsEquilibrisOnly || isEquilibris)
+                         && a.Tier >= 2 && a.Tier <= 4
+                         && a.ArtifactId is not (69 or 124 or 166 or 229 or 230 or 231)
+                         && (allowedArtifactIds == null || allowedArtifactIds.Contains(a.ArtifactId)))
+                .OrderBy(_ => rng.Next())
+                .ToList();
+
+            static int TryResolveHeroSlot(string defName)
+            {
+                if (defName.StartsWith("artifacts.weapons.", StringComparison.OrdinalIgnoreCase)) return 13;
+                if (defName.StartsWith("artifacts.armor.", StringComparison.OrdinalIgnoreCase)) return 12;
+                if (defName.StartsWith("artifacts.cloaks.", StringComparison.OrdinalIgnoreCase)) return 11;
+                if (defName.StartsWith("artifacts.amulets.", StringComparison.OrdinalIgnoreCase)) return 8;
+                if (defName.StartsWith("artifacts.Helms.", StringComparison.OrdinalIgnoreCase)) return 2;
+                if (defName.StartsWith("artifacts.boots.", StringComparison.OrdinalIgnoreCase)) return 1;
+                if (defName.StartsWith("artifacts.bows.", StringComparison.OrdinalIgnoreCase)) return 0;
+                if (defName.StartsWith("artifacts.rings.", StringComparison.OrdinalIgnoreCase)) return 3;
+                if (defName.StartsWith("artifacts.shields.", StringComparison.OrdinalIgnoreCase)) return 10;
+                return -1;
+            }
+
+            int wantArts = artifactMult >= 1.5 ? 3 : 2;
+            int placedArts = 0;
+            foreach (var art in candidates)
+            {
+                if (placedArts >= wantArts) break;
+                int slot = TryResolveHeroSlot(art.DefName);
+                if (slot < 0) continue;
+                if (slot == 3 && equipped[3].HasValue && !equipped[9].HasValue) slot = 9;
+                if (equipped[slot].HasValue) continue;
+                // Avoid equipping shield (10) together with a potential two-handed weapon (13)
+                if ((slot == 10 && equipped[13].HasValue) || (slot == 13 && equipped[10].HasValue)) continue;
+                equipped[slot] = art.ArtifactId;
+                placedArts++;
+            }
+        }
+
+        double gScale = Math.Clamp(guardMult, 0.35, 3.5);
+        int clampedLevel = Math.Clamp(level, 7, 25);
+        var army = new H4ArmyObject
+        {
+            X = x,
+            Y = y,
+            Z = z,
+            Owner = H4PlayerColor.Neutral,
+            HasHero = true,
+            HeroClass = spec.HeroClass,
+            HeroLevel = (ushort)clampedLevel,
+            HeroCustomName = ru ? spec.NameRu : spec.NameEn,
+            HeroBonusAtk = (byte)(clampedLevel >= 14 ? 3 : 2),
+            HeroBonusDef = (byte)(clampedLevel >= 14 ? 3 : 2),
+            HeroBonusSp = (byte)(spec.Spells.Length > 0 ? 3 : 0),
+            HeroCustomSkills = skills,
+            HeroSpellMask = spellMask,
+            HeroEquippedArtifacts = equipped,
+            CustomPatrol = true,
+            PatrolType = 0, // guard spot
+            PatrolRadius = 4
+        };
+
+        foreach (var (cid, baseCnt) in spec.Escort)
+        {
+            ushort cnt = (ushort)Math.Clamp((int)Math.Round(baseCnt * gScale), 1, 35);
+            army.Stacks.Add((cid, cnt));
+        }
+
+        return army;
+    }
+
     public static H4MapObject Instantiate(RmgObjectBlueprint bp, int x, int y)
     {
         if (bp.IsMaterialPile)

@@ -329,6 +329,14 @@ public sealed class H4ArmyObject : H4MapObject
     public bool HasHero { get; set; } = false;
     public byte HeroClass { get; set; } = 0xFF; // 0..10 specific class, 0xFF = Random (verified!)
     public ushort HeroLevel { get; set; } = 1;
+    public string HeroCustomName { get; set; } = "";
+    public byte HeroBonusAtk { get; set; } = 0;
+    public byte HeroBonusDef { get; set; } = 0;
+    public byte HeroBonusSpd { get; set; } = 0;
+    public byte HeroBonusSp { get; set; } = 0;
+    public byte[]? HeroCustomSkills { get; set; } // 36 bytes: 0xFF = unlearned, 0..4 = Basic..Grandmaster
+    public byte[]? HeroSpellMask { get; set; }    // 24 bytes (188 bits)
+    public ushort?[]? HeroEquippedArtifacts { get; set; } // 14 equipped slots (verified from Cross Island & Death from Above!)
     public List<(ushort CreatureId, ushort Count)> Stacks { get; } = new();
     public bool CustomPatrol { get; set; } = false;
     public byte PatrolType { get; set; } = 0; // 0 = guard, 1 = wander
