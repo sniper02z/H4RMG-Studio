@@ -13,7 +13,7 @@ public sealed partial class H4MapGenerator
         H4MicroBiomeSpec spec, int cx, int cy, int r, int? borderGateColor,
         bool antiSteal, double guardMult, double artifactMult, int minArtTier, int maxArtTier,
         HashSet<int>? allowedArtifacts, HashSet<string>? enabledBuildings, bool isEquilibris,
-        bool experimentalSchoolSkills, Random rng, ref int guardsPlaced)
+        bool experimentalSchoolSkills, Random rng, ref int guardsPlaced, int maxGuardCap = 35000)
     {
         int size = geom.Size;
         double phase = rng.NextDouble() * 6.28;
@@ -163,7 +163,7 @@ public sealed partial class H4MapGenerator
             H4GarrisonObject? gateGarrison = null;
             if (borderGateColor == null && spec.GuardValue >= 4500)
             {
-                int gVal = Math.Clamp((int)Math.Round(spec.GuardValue * guardMult), 1500, 35000);
+                int gVal = Math.Clamp((int)Math.Round(spec.GuardValue * guardMult), 1000, Math.Max(1500, maxGuardCap));
                 var guardArmy = H4ObjectCatalog.CreateGuard(_db, rng, cx, cy, gVal, spec.GroundBrush);
                 gateGarrison = new H4GarrisonObject { Owner = H4PlayerColor.Neutral, IsEvil = isEvilWall };
                 foreach (var st in guardArmy.Stacks) gateGarrison.Stacks.Add(st);
@@ -507,7 +507,7 @@ public sealed partial class H4MapGenerator
         // 4. Guard the micro-biome entrance with BIOME/LORE-MATCHED creatures!
         if (spec.GuardValue > 0)
         {
-            int gVal = (int)Math.Round(spec.GuardValue * Math.Clamp(guardMult, 0.25, 3.0));
+            int gVal = Math.Clamp((int)Math.Round(spec.GuardValue * Math.Clamp(guardMult, 0.25, 3.0)), 650, Math.Max(1200, maxGuardCap));
             int gx = antiSteal && primaryLootPos is { } lp ? lp.X : cx + (entryAngleSector == 1 ? r - 1 : entryAngleSector == 3 ? -(r - 1) : 0);
             int gy = antiSteal && primaryLootPos is { } lp2 ? lp2.Y : cy + (entryAngleSector == 0 ? r - 1 : entryAngleSector == 2 ? -(r - 1) : 1);
             if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !roadMask[gx, gy])

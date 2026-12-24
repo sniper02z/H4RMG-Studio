@@ -1,4 +1,4 @@
-# H4RMG Studio (`v1.22`)
+# H4RMG Studio (`v1.23`)
 
 A modern, zero-dependency **C# (.NET 10) Random Map Generator & Windows Desktop GUI** for **Heroes of Might and Magic IV** (`Complete / Winds of War` & `Equilibris 3.51`).
 

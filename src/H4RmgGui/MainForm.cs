@@ -12,7 +12,7 @@ namespace H4RmgGui;
 /// </summary>
 public sealed class MainForm : Form
 {
-    public const string AppVersion = "v1.22";
+    public const string AppVersion = "v1.23";
     private readonly ComboBox _cmbLanguage;
     private readonly ComboBox _cmbProfile;
     private readonly TextBox _txtDataDir;
@@ -230,12 +230,12 @@ public sealed class MainForm : Form
         };
         _cmbGeography.SelectedIndexChanged += (_, _) => OnTemplateChanged();
 
-        // Randomize startup sliders into a fun adventure range on every launch!
+        // Randomize startup sliders into a fun, approachable adventure range on every launch!
         {
             var r = Random.Shared;
-            _tuning.TreasurePercent = r.Next(16, 53) * 5;  // 80..260%
-            _tuning.ArtifactPercent = r.Next(16, 53) * 5;  // 80..260%
-            _tuning.GuardPercent    = r.Next(16, 38) * 5;  // 80..185%
+            _tuning.TreasurePercent = r.Next(18, 45) * 5;  // 90..220%
+            _tuning.ArtifactPercent = r.Next(18, 45) * 5;  // 90..220%
+            _tuning.GuardPercent    = r.Next(17, 23) * 5;  // 85..110% (never blindsides players with 180%!)
             _tuning.ForestPercent   = r.Next(14, 34) * 5;  // 70..165%
             _tuning.MountainPercent = r.Next(14, 34) * 5;  // 70..165%
             _tuning.DecorPercent    = r.Next(16, 36) * 5;  // 80..175%

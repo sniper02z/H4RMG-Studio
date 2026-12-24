@@ -1768,18 +1768,19 @@ public sealed partial class H4MapGenerator
             if (guardSpot is { } gs && conn.GuardValue > 0 && !blocked[gs.X, gs.Y])
             {
                 var gTerrain = geom.GetTile(layer, gs.X, gs.Y).Terrain;
-                if (conn.GuardValue >= 4000 && rng.NextDouble() < 0.35)
+                int borderGuardVal = Math.Clamp((int)Math.Round(conn.GuardValue * 0.72 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0)), 1400, 26000);
+                if (borderGuardVal >= 4500 && rng.NextDouble() < 0.35)
                 {
                     bool isEvil = gTerrain is H4Terrain.VolcanicHot or H4Terrain.VolcanicCool or H4Terrain.CursedGround or H4Terrain.SwampDeep or H4Terrain.SubterraneanRock;
                     bool faceRight = Math.Abs(path[^1].X - path[0].X) >= Math.Abs(path[^1].Y - path[0].Y);
-                    var guardArmy = H4ObjectCatalog.CreateGuard(_db, rng, gs.X, gs.Y, conn.GuardValue, gTerrain);
+                    var guardArmy = H4ObjectCatalog.CreateGuard(_db, rng, gs.X, gs.Y, borderGuardVal, gTerrain);
                     var gar = new H4GarrisonObject { X = gs.X, Y = gs.Y, Z = 0, IsEvil = isEvil, FaceRight = faceRight, Owner = H4PlayerColor.Neutral };
                     foreach (var st in guardArmy.Stacks) gar.Stacks.Add(st);
                     map.Objects.Add(gar);
                 }
                 else
                 {
-                    map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, gs.X, gs.Y, conn.GuardValue, gTerrain));
+                    map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, gs.X, gs.Y, borderGuardVal, gTerrain));
                 }
                 occupied[gs.X, gs.Y] = true;
                 guardsPlaced++;
@@ -1839,6 +1840,49 @@ public sealed partial class H4MapGenerator
             }
         }
 
+        // Precompute PlayerStart town centers for SMOOTH, map-size-aware Distance-Scaled Difficulty & Loot Progression:
+        // Keeps the entire starting homeland gentle & fun (Tier 1 near town, smooth ramp to light Tier 2 at outer start,
+        // solid Tier 2/light Tier 3 in Neutral zones, and Tier 3-4 only in deep Frontier / Treasure zones!)
+        var startTownCenters = tpl.Zones
+            .Where(z => z.Type == ZoneType.PlayerStart)
+            .Select(z => zoneCenters[z.Id])
+            .ToList();
+
+        double nearRadius = size >= 228 ? 26.0 : size >= 152 ? 22.0 : 16.0;
+        double midRadius  = size >= 228 ? 50.0 : size >= 152 ? 40.0 : 28.0;
+        double farRadius  = size >= 228 ? 76.0 : size >= 152 ? 58.0 : 40.0;
+
+        (double GuardScale, int MaxGuardCap, int MinArtTier, int MaxArtTier) GetDistanceProgression(int px, int py, ZoneType zType)
+        {
+            if (startTownCenters.Count == 0) return (0.85, 22000, 1, 4);
+            double minD = startTownCenters.Min(sc => Math.Sqrt((sc.X - px) * (sc.X - px) + (sc.Y - py) * (sc.Y - py)));
+
+            // Smooth inner ring right around starting town -> pure Tier 1 warmup
+            if (minD <= nearRadius)
+            {
+                double t = Math.Clamp((minD - 8.0) / Math.Max(1.0, nearRadius - 8.0), 0.0, 1.0);
+                double scale = 0.32 + 0.16 * t; // 0.32 .. 0.48
+                return (scale, 2600, 1, 1);
+            }
+            // Outer PlayerStart homeland -> gentle ramp (still mostly Tier 1 + small Tier 2 stacks, NEVER Tier 3!)
+            if (zType == ZoneType.PlayerStart || (minD <= midRadius && zType != ZoneType.Treasure))
+            {
+                double t = Math.Clamp((minD - nearRadius) / Math.Max(1.0, midRadius - nearRadius), 0.0, 1.0);
+                double scale = 0.48 + 0.22 * t; // 0.48 .. 0.70
+                int cap = zType == ZoneType.PlayerStart ? 5400 : 7500;
+                return (scale, cap, 1, 2);
+            }
+            // Neutral expansions / borderlands -> solid Tier 2 & light Tier 3
+            if (minD <= farRadius && zType != ZoneType.Treasure)
+            {
+                double t = Math.Clamp((minD - midRadius) / Math.Max(1.0, farRadius - midRadius), 0.0, 1.0);
+                double scale = 0.72 + 0.26 * t; // 0.72 .. 0.98
+                return (scale, 12500, 2, 3);
+            }
+            // Deep frontier / Treasure zone -> true endgame Tier 3-4 guards & Major/Relic loot
+            return (1.15, 26000, 3, 4);
+        }
+
         // 8. Route Dirt Branch Roads via A* from each Town Gate to its Mines (and guard rare/gold mine entrances!)
         foreach (var z in tpl.Zones)
         {
@@ -1879,30 +1923,15 @@ public sealed partial class H4MapGenerator
 
                 if (guarded && geom.IsInside(mx, my) && !blocked[mx, my])
                 {
-                    int gVal = rng.Next(minG, Math.Max(minG + 1, maxG));
+                    var mProg = GetDistanceProgression(mx, my, z.Type);
+                    int baseVal = rng.Next(minG, Math.Max(minG + 1, maxG));
+                    int gVal = Math.Clamp((int)Math.Round(baseVal * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * mProg.GuardScale), 650, mProg.MaxGuardCap);
                     var mgTerrain = geom.GetTile(layer, mx, my).Terrain;
                     map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, mx, my, gVal, mgTerrain));
                     occupied[mx, my] = true;
                     guardsPlaced++;
                 }
             }
-        }
-
-        // Precompute PlayerStart town centers for Distance-Scaled Difficulty & Loot Progression:
-        // Near start town (<= 18) -> Tier 1 guards & Tier 1 items; mid (18..34) -> Tier 2; far (34..52) -> Tier 2-3; deep (> 52) -> Tier 3-4!
-        var startTownCenters = tpl.Zones
-            .Where(z => z.Type == ZoneType.PlayerStart)
-            .Select(z => zoneCenters[z.Id])
-            .ToList();
-
-        (double GuardScale, int MaxGuardCap, int MinArtTier, int MaxArtTier) GetDistanceProgression(int px, int py, ZoneType zType)
-        {
-            if (startTownCenters.Count == 0) return (1.0, 28000, 1, 4);
-            double minD = startTownCenters.Min(sc => Math.Sqrt((sc.X - px) * (sc.X - px) + (sc.Y - py) * (sc.Y - py)));
-            if (minD <= 18.0) return (0.42, 2300, 1, 1);   // Strict Tier 1 guards & Tier 1 starter items right near start towns!
-            if (minD <= 32.0) return (0.78, 6500, 1, 2);   // Tier 1-2 guards & Treasure artifacts
-            if (minD <= 50.0 && zType != ZoneType.Treasure) return (1.15, 14500, 2, 3); // Tier 2-3 guards & Minor artifacts
-            return (1.45, 36000, 3, 4);                    // Deep frontier / Treasure zone -> Tier 3-4 guards & Major/Relic artifacts!
         }
 
         // 8b. Stamp UNIQUE WALLED MINI-BIOMES & FOREST MAZES *BEFORE* random clutter so they ALWAYS claim prime landmark space!
@@ -2029,7 +2058,9 @@ public sealed partial class H4MapGenerator
                         if (geom.IsInside(tgx, tgy) && !blocked[tgx, tgy] && !roadMask[tgx, tgy])
                         {
                             var tTer = geom.GetTile(layer, tgx, tgy).Terrain;
-                            map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, tgx, tgy, (int)(5500 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0)), tTer));
+                            var tProg = GetDistanceProgression(tgx, tgy, tentZone.Type);
+                            int tGuard = Math.Clamp((int)Math.Round(5500 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * tProg.GuardScale), 900, tProg.MaxGuardCap);
+                            map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, tgx, tgy, tGuard, tTer));
                             occupied[tgx, tgy] = true;
                             guardsPlaced++;
                         }
@@ -2037,7 +2068,7 @@ public sealed partial class H4MapGenerator
                 }
 
                 var prog = GetDistanceProgression(mc.X, mc.Y, targetZone.Type);
-                int usedEntry = StampMicroBiome(map, layer, geom, occupied, blocked, roadMask, spec, mc.X, mc.Y, r, keyColor, antiSteal, opts.GuardMultiplier * prog.GuardScale, opts.ArtifactMultiplier, prog.MinArtTier, prog.MaxArtTier, opts.AllowedArtifactIds, opts.EnabledBuildings, isEquiProfile, opts.ExperimentalSchoolSkills, rng, ref guardsPlaced);
+                int usedEntry = StampMicroBiome(map, layer, geom, occupied, blocked, roadMask, spec, mc.X, mc.Y, r, keyColor, antiSteal, opts.GuardMultiplier * prog.GuardScale, opts.ArtifactMultiplier, prog.MinArtTier, prog.MaxArtTier, opts.AllowedArtifactIds, opts.EnabledBuildings, isEquiProfile, opts.ExperimentalSchoolSkills, rng, ref guardsPlaced, maxGuardCap: prog.MaxGuardCap);
                 bool isWalledSpec = spec.Style is not (MicroBiomeStyle.OpenScenic or MicroBiomeStyle.DensePassableWoods);
                 placedMicroInfos.Add(new PlacedMicroBiomeInfo(
                     mc.X, mc.Y, r, actualZoneId, usedEntry, keyColor.HasValue,
@@ -2371,7 +2402,8 @@ public sealed partial class H4MapGenerator
                     int gx = dwSpot.X + 1, gy = dwSpot.Y + dwH;
                     if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !roadMask[gx, gy])
                     {
-                        int gVal = Math.Clamp(lvl * 2200, z.MinGuardValue, z.MaxGuardValue);
+                        var dwProg = GetDistanceProgression(gx, gy, z.Type);
+                        int gVal = Math.Clamp((int)Math.Round(lvl * 2200 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * dwProg.GuardScale), 650, dwProg.MaxGuardCap);
                         map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, gx, gy, gVal, dwTerrain));
                         occupied[gx, gy] = true;
                         guardsPlaced++;
@@ -2507,7 +2539,8 @@ public sealed partial class H4MapGenerator
                     int pgx = prPos.X + 1, pgy = prPos.Y + 2;
                     if (geom.IsInside(pgx, pgy) && !blocked[pgx, pgy] && !roadMask[pgx, pgy])
                     {
-                        int pGuardVal = Math.Clamp((int)Math.Round(heroLvl * 1100 * Math.Clamp(opts.GuardMultiplier, 0.25, 4.0)), 1400, 32000);
+                        var prProg = GetDistanceProgression(pgx, pgy, z.Type);
+                        int pGuardVal = Math.Clamp((int)Math.Round(heroLvl * 1100 * Math.Clamp(opts.GuardMultiplier, 0.25, 4.0) * prProg.GuardScale), 1100, prProg.MaxGuardCap);
                         map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, pgx, pgy, pGuardVal, geom.GetTile(layer, pgx, pgy).Terrain));
                         occupied[pgx, pgy] = true;
                         guardsPlaced++;
@@ -2614,7 +2647,8 @@ public sealed partial class H4MapGenerator
                         int gx = ps.X + pu.GuardDx, gy = ps.Y + pu.GuardDy;
                         if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !roadMask[gx, gy])
                         {
-                            int gVal = Math.Clamp((int)Math.Round(pu.Value * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0)), z.MinGuardValue, z.MaxGuardValue * 5);
+                            var puProg = GetDistanceProgression(gx, gy, z.Type);
+                            int gVal = Math.Clamp((int)Math.Round(pu.Value * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * puProg.GuardScale), 650, puProg.MaxGuardCap);
                             map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, gx, gy, gVal, geom.GetTile(layer, gx, gy).Terrain));
                             occupied[gx, gy] = true;
                             guardsPlaced++;
@@ -2770,7 +2804,8 @@ public sealed partial class H4MapGenerator
                     if (!TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 11, 1, 1, pad: 0, rng, out var wp))
                         continue;
                     var wTerrain = geom.GetTile(layer, wp.X, wp.Y).Terrain;
-                    int wVal = (int)Math.Round(rng.Next(z.MinGuardValue, Math.Max(z.MinGuardValue + 500, z.MaxGuardValue)) * guardMult * 0.85);
+                    var wProg = GetDistanceProgression(wp.X, wp.Y, z.Type);
+                    int wVal = Math.Clamp((int)Math.Round(rng.Next(z.MinGuardValue, Math.Max(z.MinGuardValue + 500, z.MaxGuardValue)) * guardMult * wProg.GuardScale * 0.85), 650, wProg.MaxGuardCap);
                     map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, wp.X, wp.Y, wVal, wTerrain, wandering: true));
                     occupied[wp.X, wp.Y] = true;
                     guardsPlaced++;

@@ -1466,9 +1466,9 @@ public static class H4ObjectCatalog
     {
         int desiredLevel = targetValue switch
         {
-            < 3200 => 1,
-            < 8500 => 2,
-            < 17500 => 3,
+            < 4200 => 1,
+            < 10500 => 2,
+            < 21000 => 3,
             _ => 4
         };
 
@@ -1516,11 +1516,18 @@ public static class H4ObjectCatalog
 
         static ushort CalcStackCount(double valueBudget, double powerValue, int lvl)
         {
-            // Calibrated to classic HoMM 4 Intermediate progression at 100% Guard Strength:
-            // Starter (~1000-3500): ~12-24 T1 or ~8-14 T2; Neutral (~4000-10000): ~12-20 T2 or ~4-8 T3;
-            // Treasure/Underground (~12000-22000): ~8-14 T3 or ~2-5 T4.
-            int c = (int)Math.Round(valueBudget / Math.Max(1.0, powerValue * 2.6));
-            return (ushort)Math.Clamp(c, 1, lvl == 4 ? 7 : lvl == 3 ? 18 : lvl == 2 ? 40 : 80);
+            // Per-tier calibrated against HoMM 4 weekly growth & real combat power at 100% Guard Strength:
+            // Inner start (800..2200): ~7..16 T1; Outer start (2400..5400): ~16..28 T1 or ~5..9 T2;
+            // Neutral (6000..12000): ~10..18 T2 or ~3..7 T3; Treasure/Deep (14000..26000): ~7..12 T3 or ~2..4 T4.
+            double tierDiv = lvl switch
+            {
+                1 => 5.8,
+                2 => 4.4,
+                3 => 3.8,
+                _ => 3.6
+            };
+            int c = (int)Math.Round(valueBudget / Math.Max(1.0, powerValue * tierDiv));
+            return (ushort)Math.Clamp(c, 1, lvl == 4 ? 5 : lvl == 3 ? 12 : lvl == 2 ? 22 : 38);
         }
 
         // 42% of neutral armies (and Garrisons!) are authentic multi-stack faction warbands

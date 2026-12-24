@@ -7,8 +7,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>1.22.0</Version>
-    <AssemblyTitle>H4RMG Studio v1.22 — Генератор карт Heroes IV / Equilibris 3.51</AssemblyTitle>
+    <Version>1.23.0</Version>
+    <AssemblyTitle>H4RMG Studio v1.23 — Генератор карт Heroes IV / Equilibris 3.51</AssemblyTitle>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,4 +1,4 @@
-# H4RMG Studio (`v1.22`) — Architecture & Developer Guide
+# H4RMG Studio (`v1.23`) — Architecture & Developer Guide
 
 A modern **Random Map Generator (RMG)** and **Windows Desktop Studio GUI** for **Heroes of Might and Magic IV**, supporting both major editions:
 - **HoMM 4 Complete (Winds of War)**
