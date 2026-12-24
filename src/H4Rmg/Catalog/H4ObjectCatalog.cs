@@ -686,81 +686,235 @@ public static class H4ObjectCatalog
         List<(int X, int Y)> run, bool alongX,
         HashSet<(int X, int Y)> bridgeSpots, bool[,] occupied,
         bool[,] roadMask, H4Road roadType,
-        (int X, int Y)? entryLand = null, (int X, int Y)? exitLand = null)
+        (int X, int Y)? entryLand = null, (int X, int Y)? exitLand = null,
+        bool[,]? blocked = null, bool skipBypassCheck = false)
     {
         if (run.Count == 0) return;
-        var mid = run[run.Count / 2];
 
-        // Avoid stacking a second bridge near an existing bridge
-        for (int dy = -2; dy <= 2; dy++)
-        for (int dx = -2; dx <= 2; dx++)
-            if (bridgeSpots.Contains((mid.X + dx, mid.Y + dy)))
-                return;
-
-        bool IsWaterTile(int x, int y)
+        bool IsAnyWater(int x, int y)
         {
             if (!geom.IsInside(x, y)) return true;
             var t = geom.GetTile(layer, x, y).Terrain;
             return t is H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep;
         }
-
-        // Scan along X and along Y from mid to find TRUE land banks on both sides (max 14 tiles each way)
-        (bool Ok, int FirstW, int LastW) ScanAxis(bool scanX)
+        bool IsPureRiver(int x, int y) => geom.IsInside(x, y) && geom.GetTile(layer, x, y).Terrain == H4Terrain.WaterRiver;
+        bool IsLakeOrSea(int x, int y)
         {
-            int cur = scanX ? mid.X : mid.Y;
-            int fixedC = scanX ? mid.Y : mid.X;
+            if (!geom.IsInside(x, y)) return false;
+            var t = geom.GetTile(layer, x, y).Terrain;
+            return t is H4Terrain.WaterShallow or H4Terrain.WaterDeep;
+        }
+
+        // Exact collision test against EVERY existing non-decorative object on Z=0
+        // (prevents bridges from EVER overlapping a Shipyard, Town, Mine, Lighthouse, Ferry, Army, etc.!)
+        bool HitsExistingStructure(int x, int y)
+        {
+            foreach (var o in map.Objects)
+            {
+                if (o.Z != 0) continue;
+                if (o is H4AlignedObject ao && ao.TypeName == "decorative") continue;
+                switch (o)
+                {
+                    case H4TownObject or H4RandomTownObject:
+                        if (x >= o.X - 1 && x <= o.X + 6 && y >= o.Y - 1 && y <= o.Y + 6) return true;
+                        break;
+                    case H4ShipyardObject sh:
+                        // Include both dry body AND water dock clearance so ships & ramps never collide!
+                        int xMax = sh.FaceRight ? o.X + 4 : o.X + 3;
+                        int yMax = sh.FaceRight ? o.Y + 3 : o.Y + 4;
+                        if (x >= o.X - 1 && x <= xMax && y >= o.Y - 1 && y <= yMax) return true;
+                        break;
+                    case H4MineObject or H4AbandonedMineObject:
+                        if (x >= o.X - 1 && x <= o.X + 3 && y >= o.Y - 1 && y <= o.Y + 2) return true;
+                        break;
+                    case H4LighthouseObject:
+                        if (x >= o.X - 1 && x <= o.X + 2 && y >= o.Y - 1 && y <= o.Y + 2) return true;
+                        break;
+                    case H4AlignedObject a2 when a2.TypeName == "bridge":
+                        if (Math.Abs(x - o.X) <= 5 && Math.Abs(y - o.Y) <= 5) return true;
+                        break;
+                    case H4AlignedObject:
+                        if (x >= o.X - 1 && x <= o.X + 2 && y >= o.Y - 1 && y <= o.Y + 2) return true;
+                        break;
+                    case H4ArmyObject:
+                        if (Math.Abs(x - o.X) <= 1 && Math.Abs(y - o.Y) <= 1) return true;
+                        break;
+                    default:
+                        if (Math.Abs(x - o.X) <= 2 && Math.Abs(y - o.Y) <= 2) return true;
+                        break;
+                }
+            }
+            return false;
+        }
+
+        bool IsDryWalkableLand(int x, int y)
+        {
+            if (!geom.IsInsideWithMargin(x, y, 4)) return false;
+            if (IsAnyWater(x, y)) return false;
+            if (blocked != null && blocked[x, y]) return false;
+            if (HitsExistingStructure(x, y)) return false;
+            return true;
+        }
+
+        bool HasDryLandBypass(int sx, int sy, int tx, int ty, int maxSteps)
+        {
+            if (sx == tx && sy == ty) return true;
+            var dist = new Dictionary<(int, int), int>(128) { [(sx, sy)] = 0 };
+            var q = new Queue<(int X, int Y)>();
+            q.Enqueue((sx, sy));
+            while (q.Count > 0)
+            {
+                var (x, y) = q.Dequeue();
+                int d = dist[(x, y)];
+                if (d >= maxSteps) continue;
+                foreach (var (dx, dy) in H4GridGeometry.Dirs8)
+                {
+                    int nx = x + dx, ny = y + dy;
+                    if (!geom.IsInsideWithMargin(nx, ny, 3) || IsAnyWater(nx, ny)) continue;
+                    if (blocked != null && blocked[nx, ny]) continue;
+                    if (nx == tx && ny == ty) return true;
+                    if (!dist.ContainsKey((nx, ny)))
+                    {
+                        dist[(nx, ny)] = d + 1;
+                        q.Enqueue((nx, ny));
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Scan pure WaterRiver ONLY along X or Y from pivot (max 6 river tiles — NEVER cross lakes/oceans!)
+        (bool Ok, int FirstW, int LastW, int FixedC) TryScanPureRiver((int X, int Y) pivot, bool scanX)
+        {
+            if (!IsPureRiver(pivot.X, pivot.Y)) return (false, 0, 0, 0);
+            int cur = scanX ? pivot.X : pivot.Y;
+            int fixedC = scanX ? pivot.Y : pivot.X;
             int minW = cur, maxW = cur;
             bool hitMinLand = false, hitMaxLand = false;
 
-            for (int step = 1; step <= 14; step++)
+            for (int step = 1; step <= 6; step++)
             {
                 int nx = scanX ? cur - step : fixedC;
                 int ny = scanX ? fixedC : cur - step;
-                if (!geom.IsInsideWithMargin(nx, ny, 3)) break;
-                if (IsWaterTile(nx, ny)) minW = cur - step;
-                else { hitMinLand = true; break; }
+                if (!geom.IsInsideWithMargin(nx, ny, 4)) break;
+                if (IsPureRiver(nx, ny)) minW = cur - step;
+                else if (IsLakeOrSea(nx, ny)) return (false, 0, 0, 0); // NEVER bridge into a lake or ocean!
+                else if (IsDryWalkableLand(nx, ny)) { hitMinLand = true; break; }
+                else return (false, 0, 0, 0); // hit blocked structure/town/shipyard!
             }
-            for (int step = 1; step <= 14; step++)
+            for (int step = 1; step <= 6; step++)
             {
                 int nx = scanX ? cur + step : fixedC;
                 int ny = scanX ? fixedC : cur + step;
-                if (!geom.IsInsideWithMargin(nx, ny, 3)) break;
-                if (IsWaterTile(nx, ny)) maxW = cur + step;
-                else { hitMaxLand = true; break; }
+                if (!geom.IsInsideWithMargin(nx, ny, 4)) break;
+                if (IsPureRiver(nx, ny)) maxW = cur + step;
+                else if (IsLakeOrSea(nx, ny)) return (false, 0, 0, 0); // NEVER bridge into a lake or ocean!
+                else if (IsDryWalkableLand(nx, ny)) { hitMaxLand = true; break; }
+                else return (false, 0, 0, 0); // hit blocked structure/town/shipyard!
             }
-            return (hitMinLand && hitMaxLand, minW, maxW);
+
+            int waterLen = maxW - minW + 1;
+            if (!hitMinLand || !hitMaxLand || waterLen < 1 || waterLen > 6)
+                return (false, 0, 0, 0);
+            return (true, minW, maxW, fixedC);
         }
 
-        var scanX = ScanAxis(true);
-        var scanY = ScanAxis(false);
-        int lenX = scanX.Ok ? (scanX.LastW - scanX.FirstW + 1) : 999;
-        int lenY = scanY.Ok ? (scanY.LastW - scanY.FirstW + 1) : 999;
+        // Validate EVERY piece of a candidate bridge atomically (zero double bridges, zero overlaps, zero lake edges!)
+        bool ValidateCandidate(bool spanX, int firstW, int lastW, int fixedC)
+        {
+            int waterLen = lastW - firstW + 1;
+            int minBankX = spanX ? firstW - 1 : fixedC;
+            int minBankY = spanX ? fixedC : firstW - 1;
+            int maxBankX = spanX ? lastW + 1 : fixedC;
+            int maxBankY = spanX ? fixedC : lastW + 1;
 
-        // Always cross PERPENDICULAR to the river (shortest true bank-to-bank span!)
-        bool spanAlongX;
-        int firstW, lastW, fixedCoord;
-        if (lenX == 999 && lenY == 999)
-        {
-            // Fallback if neither axis found both banks cleanly
-            spanAlongX = alongX;
-            fixedCoord = spanAlongX ? mid.Y : mid.X;
-            firstW = spanAlongX ? run.Min(p => p.X) : run.Min(p => p.Y);
-            lastW = spanAlongX ? run.Max(p => p.X) : run.Max(p => p.Y);
+            if (!IsDryWalkableLand(minBankX, minBankY) || !IsDryWalkableLand(maxBankX, maxBankY))
+                return false;
+
+            // For multi-piece stone bridges (3+ tiles), also require clean dry approach tiles right behind BOTH ramps!
+            if (waterLen >= 3)
+            {
+                int appMinX = spanX ? firstW - 2 : fixedC;
+                int appMinY = spanX ? fixedC : firstW - 2;
+                int appMaxX = spanX ? lastW + 2 : fixedC;
+                int appMaxY = spanX ? fixedC : lastW + 2;
+                if (!IsDryWalkableLand(appMinX, appMinY) || !IsDryWalkableLand(appMaxX, appMaxY))
+                    return false;
+            }
+
+            // Check EVERY tile along the bridge span & banks against:
+            // (a) existing bridges within +/-4 of bridgeSpots (= +/-5 actual tiles, eliminates duplicate parallel bridges!),
+            // (b) existing structures (Shipyards, Towns, Mines, Lighthouses, Ferries, Armies!),
+            // (c) lakes/oceans touching the bridge footprint (prevents lake-edge bridges!)
+            for (int c = firstW - 1; c <= lastW + 1; c++)
+            {
+                int tx = spanX ? c : fixedC;
+                int ty = spanX ? fixedC : c;
+                if (c >= firstW && c <= lastW && !IsPureRiver(tx, ty))
+                    return false;
+                if (HitsExistingStructure(tx, ty))
+                    return false;
+
+                for (int dy = -4; dy <= 4; dy++)
+                for (int dx = -4; dx <= 4; dx++)
+                    if (bridgeSpots.Contains((tx + dx, ty + dy)))
+                        return false;
+
+                for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                    if (IsLakeOrSea(tx + dx, ty + dy))
+                        return false;
+            }
+
+            // Reject unnecessary bridges where heroes can simply ride around on dry shore!
+            if (!skipBypassCheck)
+            {
+                int bypassLimit = waterLen >= 3 ? 16 : 10;
+                if (HasDryLandBypass(minBankX, minBankY, maxBankX, maxBankY, bypassLimit))
+                    return false;
+            }
+
+            return true;
         }
-        else if (lenX < lenY || (lenX == lenY && alongX))
+
+        // Evaluate pivots from run (starting at center, radiating outward) to pick the SHORTEST valid perpendicular crossing!
+        bool bestFound = false;
+        bool spanAlongX = alongX;
+        int firstW = 0, lastW = 0, fixedCoord = 0;
+        int bestLen = 999;
+
+        int midIdx = run.Count / 2;
+        var pivotOrder = Enumerable.Range(0, run.Count)
+            .OrderBy(i => Math.Abs(i - midIdx))
+            .Select(i => run[i]);
+
+        foreach (var pivot in pivotOrder)
         {
-            spanAlongX = true;
-            firstW = scanX.FirstW;
-            lastW = scanX.LastW;
-            fixedCoord = mid.Y;
+            var sx = TryScanPureRiver(pivot, true);
+            var sy = TryScanPureRiver(pivot, false);
+
+            void Consider((bool Ok, int FirstW, int LastW, int FixedC) cand, bool isX)
+            {
+                if (!cand.Ok) return;
+                int len = cand.LastW - cand.FirstW + 1;
+                if (len > bestLen || (len == bestLen && bestFound && isX != alongX)) return;
+                if (!ValidateCandidate(isX, cand.FirstW, cand.LastW, cand.FixedC)) return;
+                bestFound = true;
+                bestLen = len;
+                spanAlongX = isX;
+                firstW = cand.FirstW;
+                lastW = cand.LastW;
+                fixedCoord = cand.FixedC;
+            }
+
+            Consider(sx, true);
+            Consider(sy, false);
+            if (bestFound && bestLen <= 2) break;
         }
-        else
-        {
-            spanAlongX = false;
-            firstW = scanY.FirstW;
-            lastW = scanY.LastW;
-            fixedCoord = mid.X;
-        }
+
+        // If NO valid, obstacle-free, genuinely needed pure-river crossing exists -> abort cleanly (NEVER build half-bridges!)
+        if (!bestFound)
+            return;
 
         int waterLen = lastW - firstW + 1;
 
@@ -768,7 +922,8 @@ public static class H4ObjectCatalog
         {
             void PaintLand(int px, int py)
             {
-                if (!geom.IsInsideWithMargin(px, py, 3) || IsWaterTile(px, py)) return;
+                if (!geom.IsInsideWithMargin(px, py, 3) || IsAnyWater(px, py)) return;
+                if (blocked != null && blocked[px, py]) return;
                 var tile = geom.GetTile(layer, px, py);
                 if (tile.Road == H4Road.None) tile.Road = roadType;
                 roadMask[px, py] = true;
@@ -783,9 +938,10 @@ public static class H4ObjectCatalog
             {
                 int dx = Math.Sign(tgt.X - cx);
                 int dy = Math.Sign(tgt.Y - cy);
-                if (dx != 0 && !IsWaterTile(cx + dx, cy)) cx += dx;
-                else if (dy != 0 && !IsWaterTile(cx, cy + dy)) cy += dy;
-                else if (dx != 0 && dy != 0 && !IsWaterTile(cx + dx, cy + dy)) { cx += dx; cy += dy; }
+                bool CanStep(int nx, int ny) => !IsAnyWater(nx, ny) && (blocked == null || !blocked[nx, ny]);
+                if (dx != 0 && CanStep(cx + dx, cy)) cx += dx;
+                else if (dy != 0 && CanStep(cx, cy + dy)) cy += dy;
+                else if (dx != 0 && dy != 0 && CanStep(cx + dx, cy + dy)) { cx += dx; cy += dy; }
                 else break;
                 PaintLand(cx, cy);
             }

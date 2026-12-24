@@ -615,7 +615,7 @@ public sealed partial class H4MapGenerator
                 if (geom.IsInside(ex, ey) && !isWater[ex, ey]) { geom.GetTile(layer, ex, ey).Road = H4Road.Cobble; roadMask[ex, ey] = true; }
                 if (geom.IsInside(xx, xy) && !isWater[xx, xy]) { geom.GetTile(layer, xx, xy).Road = H4Road.Cobble; roadMask[xx, xy] = true; }
             }
-            H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, riverRun, alongX, bridgeSpots, occupied, roadMask, H4Road.Cobble, entry, exit);
+            H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, riverRun, alongX, bridgeSpots, occupied, roadMask, H4Road.Cobble, entry, exit, blocked, skipBypassCheck: true);
         }
         TestRoadBridge([(53, 52), (53, 53), (53, 54)], alongX: false, (53, 51), (53, 55));
         TestRoadBridge([(64, 52), (64, 53), (64, 54), (64, 55), (64, 56)], alongX: false, (64, 51), (64, 57));

@@ -14,11 +14,19 @@ public static class H4RoadRouter
         bool[,] existingRoad,
         (int X, int Y) start,
         (int X, int Y) goal,
-        double[,]? tileHeight = null)
+        double[,]? tileHeight = null,
+        H4TerrainLayer? layer = null)
     {
         int size = geom.Size;
         if (!geom.IsInside(start.X, start.Y) || !geom.IsInside(goal.X, goal.Y))
             return null;
+
+        bool IsLakeOrSea(int x, int y)
+        {
+            if (layer == null || !geom.IsInside(x, y)) return false;
+            var t = geom.GetTile(layer, x, y).Terrain;
+            return t is H4Terrain.WaterShallow or H4Terrain.WaterDeep;
+        }
 
         var gScore = new double[size, size];
         var cameFrom = new (int X, int Y)[size, size];
@@ -62,6 +70,21 @@ public static class H4RoadRouter
                 // Prefer clean 4-way steps, hug elevation contours (stay on same height level!),
                 // and add subtle organic terrain resistance so roads curve naturally instead of ruler-straight lines
                 double step = (dx != 0 && dy != 0) ? 1.45 : 1.0;
+
+                // River-aware routing: heavily penalize stepping into WaterRiver so roads stay on dry riverbanks
+                // instead of clipping river bends or lake mouths, and cross rivers perpendicularly at narrow spots!
+                if (layer != null && geom.GetTile(layer, nx, ny).Terrain == H4Terrain.WaterRiver)
+                {
+                    step += (dx != 0 && dy != 0) ? 16.0 : 7.5;
+                    // Extra penalty if adjacent to a lake/ocean mouth so roads NEVER try to bridge across a lake edge!
+                    bool nearLake = false;
+                    for (int ly = -2; ly <= 2 && !nearLake; ly++)
+                    for (int lx = -2; lx <= 2 && !nearLake; lx++)
+                        if (IsLakeOrSea(nx + lx, ny + ly))
+                            nearLake = true;
+                    if (nearLake) step += 28.0;
+                }
+
                 if (tileHeight != null)
                 {
                     double dh = Math.Abs(tileHeight[nx, ny] - tileHeight[cur.X, cur.Y]);

@@ -1710,7 +1710,7 @@ public sealed partial class H4MapGenerator
             var start = townGates[conn.FromZoneId];
             var goal = townGates[conn.ToZoneId];
 
-            var path = H4RoadRouter.FindRoadPath(geom, blocked, roadMask, start, goal, tileHeight);
+            var path = H4RoadRouter.FindRoadPath(geom, blocked, roadMask, start, goal, tileHeight, layer);
             if (path == null) continue;
 
             // Only pave full inter-zone highways for Ally/Expansion connections; keep wild frontier paths unpaved!
@@ -1750,7 +1750,7 @@ public sealed partial class H4MapGenerator
                     else if (currentRiverRun.Count > 0)
                     {
                         (int X, int Y)? entryLand = (pi - currentRiverRun.Count - 1) >= 0 ? path[pi - currentRiverRun.Count - 1] : null;
-                        H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, currentRiverRun, riverRunAlongX, bridgeSpots, occupied, roadMask, H4Road.Cobble, entryLand, (px, py));
+                        H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, currentRiverRun, riverRunAlongX, bridgeSpots, occupied, roadMask, H4Road.Cobble, entryLand, (px, py), blocked);
                         currentRiverRun.Clear();
                     }
 
@@ -1763,7 +1763,7 @@ public sealed partial class H4MapGenerator
                 }
             }
             if (currentRiverRun.Count > 0)
-                H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, currentRiverRun, riverRunAlongX, bridgeSpots, occupied, roadMask, H4Road.Cobble);
+                H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, currentRiverRun, riverRunAlongX, bridgeSpots, occupied, roadMask, H4Road.Cobble, blocked: blocked);
 
             if (guardSpot is { } gs && conn.GuardValue > 0 && !blocked[gs.X, gs.Y])
             {
@@ -1845,7 +1845,7 @@ public sealed partial class H4MapGenerator
             var townGate = townGates[z.Id];
             foreach (var (mx, my, guarded, minG, maxG) in zoneMineEntrances[z.Id])
             {
-                var path = H4RoadRouter.FindRoadPath(geom, blocked, roadMask, townGate, (mx, my), tileHeight);
+                var path = H4RoadRouter.FindRoadPath(geom, blocked, roadMask, townGate, (mx, my), tileHeight, layer);
                 if (path != null)
                 {
                     var branchRiverRun = new List<(int X, int Y)>();
@@ -1863,7 +1863,7 @@ public sealed partial class H4MapGenerator
                         else if (branchRiverRun.Count > 0)
                         {
                             (int X, int Y)? bEntry = (pi - branchRiverRun.Count - 1) >= 0 ? path[pi - branchRiverRun.Count - 1] : null;
-                            H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, branchRiverRun, branchAlongX, bridgeSpots, occupied, roadMask, H4Road.Dirt, bEntry, (px, py));
+                            H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, branchRiverRun, branchAlongX, bridgeSpots, occupied, roadMask, H4Road.Dirt, bEntry, (px, py), blocked);
                             branchRiverRun.Clear();
                         }
                         if (tile.Road == H4Road.None && tile.Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
@@ -1874,7 +1874,7 @@ public sealed partial class H4MapGenerator
                         roadMask[px, py] = true;
                     }
                     if (branchRiverRun.Count > 0)
-                        H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, branchRiverRun, branchAlongX, bridgeSpots, occupied, roadMask, H4Road.Dirt);
+                        H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, branchRiverRun, branchAlongX, bridgeSpots, occupied, roadMask, H4Road.Dirt, blocked: blocked);
                 }
 
                 if (guarded && geom.IsInside(mx, my) && !blocked[mx, my])
