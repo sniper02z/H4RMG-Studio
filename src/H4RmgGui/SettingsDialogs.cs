@@ -38,6 +38,21 @@ public sealed class FineTuningState
     public int MicroBiomeCount { get; set; } = 14;
     public int NeutralTownsOverride { get; set; } = -1; // -1 = template default, 0..16 = exact count
 
+    // Optional separate fine-tuning sliders for the Underground layer (Z=1)
+    public bool SeparateUndergroundSliders { get; set; } = false;
+    public int UgTreasurePercent { get; set; } = 130;
+    public int UgArtifactPercent { get; set; } = 130;
+    public int UgGuardPercent { get; set; } = 100;
+    public int UgDecorPercent { get; set; } = 100;
+
+    public UndergroundTuningOptions ToUndergroundTuning() => new(
+        UseSeparateSliders: SeparateUndergroundSliders,
+        TreasureMultiplier: UgTreasurePercent / 100.0,
+        ArtifactMultiplier: UgArtifactPercent / 100.0,
+        GuardMultiplier: UgGuardPercent / 100.0,
+        DecorDensity: UgDecorPercent / 100.0
+    );
+
     public StarterGuarantees ToStarterGuarantees() => new(
         WoodAndOreMines: StarterWoodAndOre,
         GoldMine: StarterGoldMine,
@@ -69,6 +84,11 @@ public sealed class RmgUserPreferences
 
     public bool HasUnderground { get; set; } = true;
     public int UndergroundStyle { get; set; } = 0;
+    public bool SeparateUndergroundSliders { get; set; } = false;
+    public int UgTreasurePercent { get; set; } = 130;
+    public int UgArtifactPercent { get; set; } = 130;
+    public int UgGuardPercent { get; set; } = 100;
+    public int UgDecorPercent { get; set; } = 100;
     public bool EnablePortals { get; set; } = true;
     public bool RandomizeBiomesAndLayout { get; set; } = true;
     public bool BiomeMatchedTowns { get; set; } = false;
@@ -148,6 +168,11 @@ public sealed class RmgUserPreferences
             ft.UndergroundStyle = Enum.IsDefined(typeof(H4Rmg.Engine.UndergroundStyle), p.UndergroundStyle)
                 ? (H4Rmg.Engine.UndergroundStyle)p.UndergroundStyle
                 : H4Rmg.Engine.UndergroundStyle.BranchingLabyrinth;
+            ft.SeparateUndergroundSliders = p.SeparateUndergroundSliders;
+            ft.UgTreasurePercent = Math.Clamp(p.UgTreasurePercent, 50, 1000);
+            ft.UgArtifactPercent = Math.Clamp(p.UgArtifactPercent, 0, 1000);
+            ft.UgGuardPercent    = Math.Clamp(p.UgGuardPercent, 50, 500);
+            ft.UgDecorPercent    = Math.Clamp(p.UgDecorPercent, 0, 500);
             ft.EnablePortals = p.EnablePortals;
             ft.RandomizeBiomesAndLayout = p.RandomizeBiomesAndLayout;
             ft.BiomeMatchedTowns = p.BiomeMatchedTowns;
@@ -209,6 +234,11 @@ public sealed class RmgUserPreferences
                 CompOutDir = compOutDir,
                 HasUnderground = ft.HasUnderground,
                 UndergroundStyle = (int)ft.UndergroundStyle,
+                SeparateUndergroundSliders = ft.SeparateUndergroundSliders,
+                UgTreasurePercent = ft.UgTreasurePercent,
+                UgArtifactPercent = ft.UgArtifactPercent,
+                UgGuardPercent = ft.UgGuardPercent,
+                UgDecorPercent = ft.UgDecorPercent,
                 EnablePortals = ft.EnablePortals,
                 RandomizeBiomesAndLayout = ft.RandomizeBiomesAndLayout,
                 BiomeMatchedTowns = ft.BiomeMatchedTowns,
@@ -390,11 +420,75 @@ public sealed class FineTuningDialog : Form
             });
         cmbUgStyle.SelectedIndex = Math.Clamp((int)state.UndergroundStyle, 0, cmbUgStyle.Items.Count - 1);
         cmbUgStyle.Enabled = chkUg.Checked;
-        chkUg.CheckedChanged += (_, _) => cmbUgStyle.Enabled = chkUg.Checked;
         tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         tbl.Controls.Add(lblUgStyle, 0, row);
         tbl.Controls.Add(cmbUgStyle, 1, row);
         row++;
+
+        // Dedicated toggle + collapsible panel for Separate Underground Sliders!
+        var chkSepUg = AddCheck(
+            en ? "Separate sliders for underground (fine-tune caves independently)"
+               : "Отдельные ползунки для подземелья (тонкая настройка пещер)",
+            state.SeparateUndergroundSliders,
+            Color.FromArgb(165, 225, 255));
+        chkSepUg.Margin = new Padding(18, 2, 4, 4);
+
+        var ugPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            BackColor = Color.FromArgb(36, 42, 54),
+            Padding = new Padding(10, 6, 8, 6),
+            Margin = new Padding(16, 2, 4, 8)
+        };
+        ugPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
+        ugPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
+
+        int ugRow = 0;
+        TrackBar AddUgSlider(string label, int min, int max, int val, int tick, string suffix, Color valColor)
+        {
+            var lbl = new Label { Text = label, AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(4, 3, 6, 3), ForeColor = Color.FromArgb(215, 226, 240) };
+            var valLbl = new Label { Text = $"{val}{suffix}", AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, ForeColor = valColor, Margin = new Padding(6, 0, 0, 0) };
+            var trk = new TrackBar { Minimum = min, Maximum = max, Value = Math.Clamp(val, min, max), TickFrequency = tick, AutoSize = true, Dock = DockStyle.Fill };
+            trk.ValueChanged += (_, _) => valLbl.Text = $"{trk.Value}{suffix}";
+
+            var wrap = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, RowCount = 1, Dock = DockStyle.Fill };
+            wrap.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            wrap.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            wrap.Controls.Add(trk, 0, 0);
+            wrap.Controls.Add(valLbl, 1, 0);
+
+            ugPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            ugPanel.Controls.Add(lbl, 0, ugRow);
+            ugPanel.Controls.Add(wrap, 1, ugRow);
+            ugRow++;
+            return trk;
+        }
+
+        var trkUgTreasure  = AddUgSlider(en ? "Underground — Resources & Loot:" : "Подземелье — Ресурсы и лут:", 50, 1000, state.UgTreasurePercent, 100, "%", Color.Gold);
+        var trkUgArtifacts = AddUgSlider(en ? "Underground — Artifacts:"        : "Подземелье — Артефакты:",     0, 1000, state.UgArtifactPercent, 100, "%", Color.FromArgb(220, 160, 255));
+        var trkUgGuards    = AddUgSlider(en ? "Underground — Guard Strength:"   : "Подземелье — Сила охраны:",   50, 500,  state.UgGuardPercent,    50,  "%", Color.Salmon);
+        var trkUgDecor     = AddUgSlider(en ? "Underground — Decorations:"      : "Подземелье — Декорации:",     0, 500,   state.UgDecorPercent,    50,  "%", Color.SkyBlue);
+
+        tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        tbl.Controls.Add(ugPanel, 0, row);
+        tbl.SetColumnSpan(ugPanel, 2);
+        row++;
+
+        void SyncUgControls()
+        {
+            bool ugOn = chkUg.Checked;
+            cmbUgStyle.Enabled = ugOn;
+            chkSepUg.Enabled = ugOn;
+            bool showSliders = ugOn && chkSepUg.Checked;
+            ugPanel.Visible = showSliders;
+            ugPanel.Enabled = showSliders;
+        }
+        chkUg.CheckedChanged += (_, _) => SyncUgControls();
+        chkSepUg.CheckedChanged += (_, _) => SyncUgControls();
+        SyncUgControls();
         var chkPortals = AddCheck(en ? "Enable Portals, Teleporters & Whirlpools" : "Включить порталы, телепорты и водовороты", state.EnablePortals, Color.FromArgb(225, 232, 242));
         var chkRand = AddCheck(en ? "Full Random (30 base biomes, layout rotation & jitter)" : "Полный рандом (30 базовых биомов, поворот и смещение зон)", state.RandomizeBiomesAndLayout, Color.FromArgb(145, 215, 255));
         var chkBiomeTowns = AddCheck(en ? "Biome-Matched Towns (native terrain bonus)" : "Города по родным биомам (бонус родной земли, без штрафа)", state.BiomeMatchedTowns, Color.FromArgb(200, 235, 165));
@@ -445,6 +539,11 @@ public sealed class FineTuningDialog : Form
         {
             state.HasUnderground = chkUg.Checked;
             state.UndergroundStyle = (UndergroundStyle)Math.Clamp(cmbUgStyle.SelectedIndex, 0, 2);
+            state.SeparateUndergroundSliders = chkSepUg.Checked;
+            state.UgTreasurePercent = trkUgTreasure.Value;
+            state.UgArtifactPercent = trkUgArtifacts.Value;
+            state.UgGuardPercent = trkUgGuards.Value;
+            state.UgDecorPercent = trkUgDecor.Value;
             state.EnablePortals = chkPortals.Checked;
             state.RandomizeBiomesAndLayout = chkRand.Checked;
             state.BiomeMatchedTowns = chkBiomeTowns.Checked;
@@ -495,6 +594,13 @@ public sealed class FineTuningDialog : Form
             trkMountains.Value = r.Next(40, 220);
             trkDecor.Value = r.Next(50, 220);
             trkMicro.Value = r.Next(8, 36);
+            if (chkUg.Checked && chkSepUg.Checked)
+            {
+                trkUgTreasure.Value = r.Next(90, 450);
+                trkUgArtifacts.Value = r.Next(80, 500);
+                trkUgGuards.Value = r.Next(75, 240);
+                trkUgDecor.Value = r.Next(50, 220);
+            }
         };
 
         var btnCancel = new Button

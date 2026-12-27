@@ -592,6 +592,22 @@ public static class H4ObjectCatalog
 
     public static LoreArtifactSpec[] SpecificArtifacts => H4ArtifactCatalog.All;
 
+    // Thread-local per-map artifact spawn tracker: prevents duplicate clusters (e.g. 4 Elven Chainmails in a row!)
+    // via deck/bag draw (preferring unspawned artifacts first) + minimum 28-tile spacing between duplicates!
+    private sealed class ArtifactSpawnState
+    {
+        public readonly Dictionary<ushort, int> Counts = new();
+        public readonly Dictionary<ushort, List<(int X, int Y, int Z)>> Positions = new();
+    }
+
+    [ThreadStatic]
+    private static ArtifactSpawnState? _artifactState;
+
+    public static void ResetArtifactTracker()
+    {
+        _artifactState = new ArtifactSpawnState();
+    }
+
     public static H4AlignedObject CreateLoreArtifact(
         H4Terrain terrain, string? microCategory, int minTier, int maxTier,
         HashSet<int>? allowedArtifactIds, Random rng, int x, int y, int z = 0, bool isEquilibris = false)
@@ -599,16 +615,59 @@ public static class H4ObjectCatalog
         string theme = InferBiomeTheme(terrain, microCategory);
         bool IsAllowed(LoreArtifactSpec a) => (!a.IsEquilibrisOnly || isEquilibris) && (allowedArtifactIds == null || allowedArtifactIds.Contains(a.ArtifactId));
 
-        var themed = SpecificArtifacts.Where(a => a.Tier >= minTier && a.Tier <= maxTier && a.Theme == theme && IsAllowed(a)).ToList();
-        var pool = themed.Count > 0 && rng.NextDouble() < 0.72
-            ? themed
-            : SpecificArtifacts.Where(a => a.Tier >= minTier && a.Tier <= maxTier && IsAllowed(a)).ToList();
-        if (pool.Count == 0)
-            pool = SpecificArtifacts.Where(IsAllowed).ToList();
-        if (pool.Count == 0)
-            pool = SpecificArtifacts.ToList();
+        var allTier = SpecificArtifacts.Where(a => a.Tier >= minTier && a.Tier <= maxTier && IsAllowed(a)).ToList();
+        if (allTier.Count == 0)
+            allTier = SpecificArtifacts.Where(IsAllowed).ToList();
+        if (allTier.Count == 0)
+            allTier = SpecificArtifacts.ToList();
 
-        var chosen = pool[rng.Next(pool.Count)];
+        var state = _artifactState ??= new ArtifactSpawnState();
+        int GetCount(ushort id) => state.Counts.TryGetValue(id, out int c) ? c : 0;
+        bool TooClose(ushort id)
+        {
+            if (!state.Positions.TryGetValue(id, out var pts)) return false;
+            foreach (var p in pts)
+            {
+                if (p.Z != z) continue;
+                int dx = p.X - x, dy = p.Y - y;
+                if (dx * dx + dy * dy < 28 * 28) return true;
+            }
+            return false;
+        }
+
+        // 1) Avoid repeating any artifact within 28 tiles on the same layer whenever alternatives exist
+        var candidates = allTier.Where(a => !TooClose(a.ArtifactId)).ToList();
+        if (candidates.Count == 0) candidates = allTier;
+
+        // 2) Deck/bag draw: strongly prefer artifacts with the lowest global spawn count on this map
+        //    (so every allowed artifact in the tier appears once before any duplicate is rolled!)
+        int minCount = candidates.Min(a => GetCount(a.ArtifactId));
+        var fresh = candidates.Where(a => GetCount(a.ArtifactId) == minCount).ToList();
+        if (fresh.Count > 0) candidates = fresh;
+
+        // 3) Gentle biome flavor (2.2x weight for matching theme, never bottlenecking a 2-item theme pool!)
+        int totalW = 0;
+        foreach (var a in candidates)
+            totalW += (a.Theme == theme ? 22 : 10);
+
+        int roll = rng.Next(Math.Max(1, totalW));
+        LoreArtifactSpec chosen = candidates[candidates.Count - 1];
+        int acc = 0;
+        foreach (var a in candidates)
+        {
+            acc += (a.Theme == theme ? 22 : 10);
+            if (roll < acc)
+            {
+                chosen = a;
+                break;
+            }
+        }
+
+        state.Counts[chosen.ArtifactId] = GetCount(chosen.ArtifactId) + 1;
+        if (!state.Positions.TryGetValue(chosen.ArtifactId, out var list))
+            state.Positions[chosen.ArtifactId] = list = new List<(int, int, int)>();
+        list.Add((x, y, z));
+
         return new H4AlignedObject
         {
             X = x, Y = y, Z = z,

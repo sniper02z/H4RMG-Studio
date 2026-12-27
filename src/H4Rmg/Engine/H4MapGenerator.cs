@@ -28,6 +28,14 @@ public sealed record StarterGuarantees(
     bool StarterArtifact = true
 );
 
+public sealed record UndergroundTuningOptions(
+    bool UseSeparateSliders = false,
+    double TreasureMultiplier = 1.3,
+    double ArtifactMultiplier = 1.3,
+    double GuardMultiplier = 1.0,
+    double DecorDensity = 1.0
+);
+
 public enum UndergroundStyle
 {
     BranchingLabyrinth = 0, // Winding multi-branch cave labyrinth with dead-end treasure alcoves & loops
@@ -96,7 +104,8 @@ public sealed record RmgGenerationOptions(
     RandomEventOptions? RandomEvents = null,
     CustomAllianceConfig? Alliances = null,
     bool EnableBossHeroes = true,
-    bool EnableWorldWeeks = true
+    bool EnableWorldWeeks = true,
+    UndergroundTuningOptions? Underground = null
 );
 
 public sealed record PlacedMicroBiomeInfo(
@@ -159,6 +168,7 @@ public sealed partial class H4MapGenerator
 
     private RmgGenerationResult GenerateSingleCandidate(RmgGenerationOptions opts, int totalPasses)
     {
+        H4ObjectCatalog.ResetArtifactTracker();
         var rng = new Random(opts.Seed);
         var tpl = opts.Template;
         int size = (int)tpl.MapSize;
@@ -212,6 +222,16 @@ public sealed partial class H4MapGenerator
         string slidersLine = isRuDesc
             ? $"Проценты: Ресурсы {pTr}%, Артефакты {pAr}%, Охрана {pGu}%, Леса {pFo}%, Горы {pMo}%, Декор {pDe}%, Мини-биомы: {opts.MicroBiomeCount}."
             : $"Sliders: Loot {pTr}%, Artifacts {pAr}%, Guards {pGu}%, Forests {pFo}%, Mountains {pMo}%, Decor {pDe}%, Mini-Biomes: {opts.MicroBiomeCount}.";
+        if (tpl.HasUnderground && opts.Underground?.UseSeparateSliders == true)
+        {
+            int uTr = (int)Math.Round(opts.Underground.TreasureMultiplier * 100);
+            int uAr = (int)Math.Round(opts.Underground.ArtifactMultiplier * 100);
+            int uGu = (int)Math.Round(opts.Underground.GuardMultiplier * 100);
+            int uDe = (int)Math.Round(opts.Underground.DecorDensity * 100);
+            slidersLine += isRuDesc
+                ? $" Подземелье: Ресурсы {uTr}%, Артефакты {uAr}%, Охрана {uGu}%, Декор {uDe}%."
+                : $" Underground: Loot {uTr}%, Artifacts {uAr}%, Guards {uGu}%, Decor {uDe}%.";
+        }
         string flagsLine = (isRuDesc ? "Флаги: " : "Flags: ") + (descFlags.Count > 0 ? string.Join(", ", descFlags) : (isRuDesc ? "базовые" : "default")) + ".";
 
         map.Description = H4Localization.MapDescription(opts.Language, opts.Profile.ToString(), tpl.Name, tpl.Geography.ToString(), antiSteal, opts.Seed)
@@ -1318,6 +1338,7 @@ public sealed partial class H4MapGenerator
                         var mPool2 = mBiome.MountainPools[rng.Next(mBiome.MountainPools.Length)];
                         map.Objects.Add(H4BiomeRegistry.InstantiateDecor(mPool2, rng, ox, oy));
                         MarkRect(blocked, size, ox, oy, ox + 1, oy + 1);
+                        MarkRect(occupied, size, ox - 1, oy - 1, ox + 2, oy + 2);
                     }
                 }
             }
@@ -2216,7 +2237,7 @@ public sealed partial class H4MapGenerator
                             if (isMtnWall)
                             {
                                 MarkRect(blocked, size, wx, wy, wx + 1, wy + 1);
-                                MarkRect(occupied, size, wx, wy, wx + 1, wy + 1);
+                                MarkRect(occupied, size, wx - 1, wy - 1, wx + 2, wy + 2);
                             }
                             else
                             {
@@ -2712,7 +2733,7 @@ public sealed partial class H4MapGenerator
             while (remainingBudget > 1000 && clusterAttempts < maxClusterAttempts && pickupWeight > 0)
             {
                 clusterAttempts++;
-                if (!TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 6, 3, 2, pad: 0, rng, out var center))
+                if (!TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 6, 3, 2, pad: 1, rng, out var center))
                     continue;
 
                 int clusterSize = antiSteal ? 1 : rng.Next(2, 5);
@@ -2777,7 +2798,7 @@ public sealed partial class H4MapGenerator
                 int extraArts = (int)Math.Round((z.Type == ZoneType.Treasure ? 4 : 2) * artMult);
                 for (int ea = 0; ea < extraArts; ea++)
                 {
-                    if (!TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 7, 2, 2, pad: 0, rng, out var ap))
+                    if (!TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 7, 2, 2, pad: 1, rng, out var ap))
                         continue;
                     var prog = GetDistanceProgression(ap.X, ap.Y, z.Type);
                     var aTerrain = geom.GetTile(layer, ap.X, ap.Y).Terrain;
@@ -2862,7 +2883,10 @@ public sealed partial class H4MapGenerator
                     var kind = zbAccent.AccentDecorPools[rng.Next(zbAccent.AccentDecorPools.Length)];
                     bool isLargeProp = kind is BiomeDecorKind.Farms or BiomeDecorKind.BurnedBuildings
                         or BiomeDecorKind.Walls or BiomeDecorKind.Columns or BiomeDecorKind.Gardens
-                        or BiomeDecorKind.Dunes or BiomeDecorKind.Geysers;
+                        or BiomeDecorKind.Dunes or BiomeDecorKind.Geysers or BiomeDecorKind.LavaFlows
+                        or BiomeDecorKind.GrassRocks or BiomeDecorKind.RoughRocks or BiomeDecorKind.SnowRocks
+                        or BiomeDecorKind.SwampRocks or BiomeDecorKind.LavaRocks or BiomeDecorKind.SandRocks
+                        or BiomeDecorKind.SubterraneanRocks or BiomeDecorKind.CracksHoles;
                     int pw = isLargeProp ? 2 : 1;
                     int ph = isLargeProp ? 2 : 1;
                     if (!TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 7, pw, ph, pad: isLargeProp ? 1 : 0, rng, out var acPos))
@@ -3120,10 +3144,15 @@ public sealed partial class H4MapGenerator
         // 9c. Underground Level (Z=1) + paired Subterranean Gates + Secret Portal Vaults!
         if (tpl.HasUnderground && map.Layers.Count >= 2)
         {
+            bool useSepUg = opts.Underground?.UseSeparateSliders == true;
+            double ugTreasure = useSepUg ? opts.Underground!.TreasureMultiplier : opts.TreasureMultiplier;
+            double ugArtifact = useSepUg ? opts.Underground!.ArtifactMultiplier : opts.ArtifactMultiplier;
+            double ugGuard    = useSepUg ? opts.Underground!.GuardMultiplier    : opts.GuardMultiplier;
+            double ugDecor    = useSepUg ? opts.Underground!.DecorDensity       : opts.DecorDensity;
             GenerateUndergroundLayer(
                 map, map.Layers[1], geom, tpl, zoneCenters, zoneCells,
                 occupied, blocked, roadMask, isBorder,
-                antiSteal, opts.TreasureMultiplier, opts.ArtifactMultiplier, opts.GuardMultiplier, opts.DecorDensity,
+                antiSteal, ugTreasure, ugArtifact, ugGuard, ugDecor,
                 opts.AllowedArtifactIds, opts.EnabledBuildings, isEquiProfile,
                 opts.WanderingArmies, tpl.EnablePortals, opts.UndergroundStyle, rng, ref roadsPlaced, ref guardsPlaced);
         }
@@ -3219,6 +3248,10 @@ public sealed partial class H4MapGenerator
                 }
             }
         }
+
+        // Pass 4b: Artifact & Pickup Mountain/Rock Clearance (BOTH Z=0 and Z=1!)
+        // Guarantees ZERO artifacts, chests, or resource piles ever clip visually or physically into mountains, rocks, or cave walls!
+        ResolveLootObstacleClearance(map, geom, blocked);
 
         // Pass 5: BFS Unreachable Object Rescue/Prune (removes any stray objects trapped inside sealed mountain pockets!)
         var playerStartGates = tpl.Zones
@@ -3489,6 +3522,147 @@ public sealed partial class H4MapGenerator
             if (roll < acc) return item;
         }
         return items[^1];
+    }
+
+    private static void ResolveLootObstacleClearance(H4Map map, H4GridGeometry geom, bool[,] surfBlocked)
+    {
+        int size = geom.Size;
+        var toRemove = new HashSet<H4MapObject>();
+
+        for (int z = 0; z < map.Layers.Count; z++)
+        {
+            var layer = map.Layers[z];
+            var hazard = new bool[size, size];
+            var taken = new bool[size, size];
+
+            // Mark water & solid cave rock tiles as hazardous
+            foreach (var (x, y) in geom.EnumerateAllCells())
+            {
+                var tile = geom.GetTile(layer, x, y);
+                if (tile.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver
+                    || tile.CaveStone != H4CaveStone.None)
+                {
+                    hazard[x, y] = true;
+                }
+            }
+
+            static bool IsLootObject(H4MapObject o) => o switch
+            {
+                H4MaterialPileObject => true,
+                H4AlignedObject ao when ao.TypeName is "artifact" or "random_artifact" or "magic_gem"
+                    or "treasure_chest" or "campfire" or "skeleton" or "corpse" => true,
+                H4AlignedObject ao when ao.TypeId == 4 => true,
+                _ => false
+            };
+
+            // Mark mountain, rock, wall, and large building footprints so pickups NEVER clip into them!
+            foreach (var o in map.Objects)
+            {
+                if (o.Z != z || !geom.IsInside(o.X, o.Y)) continue;
+
+                if (o is H4AlignedObject ao && ao.TypeName is "decorative" or "system_object")
+                {
+                    string def = ao.DefName ?? "";
+                    string sub = ao.SubTypeName ?? "";
+                    bool isMountain = sub.Contains("mountain", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("mountain", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("volcano", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("crater", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("mesa", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("cliff", StringComparison.OrdinalIgnoreCase);
+                    bool isRockOrWall = isMountain
+                        || ao.TypeName == "system_object"
+                        || sub.Contains("rock", StringComparison.OrdinalIgnoreCase)
+                        || sub.Contains("wall", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("rock", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("boulder", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("lava", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("cavern", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("geyser", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("cracks", StringComparison.OrdinalIgnoreCase)
+                        || def.Contains("tree", StringComparison.OrdinalIgnoreCase);
+
+                    if (isMountain)
+                        MarkRect(hazard, size, ao.X - 2, ao.Y - 2, ao.X + 2, ao.Y + 2);
+                    else if (isRockOrWall)
+                        MarkRect(hazard, size, ao.X - 1, ao.Y - 1, ao.X + 1, ao.Y + 1);
+                    continue;
+                }
+
+                taken[o.X, o.Y] = true;
+                switch (o)
+                {
+                    case H4TownObject or H4RandomTownObject:
+                        MarkRect(hazard, size, o.X - 1, o.Y - 1, o.X + 6, o.Y + 6);
+                        break;
+                    case H4MineObject or H4AbandonedMineObject:
+                        MarkRect(hazard, size, o.X, o.Y, o.X + 2, o.Y + 1);
+                        break;
+                    case H4DwellingObject or H4RandomDwellingObject or H4ShipyardObject or H4SubterraneanGateObject or H4PortalObject:
+                        MarkRect(hazard, size, o.X, o.Y, o.X + 2, o.Y + 2);
+                        break;
+                }
+            }
+
+            // Index armies by (X, Y) so anti-steal guards move cleanly alongside any rescued artifact/pickup!
+            var armiesByCell = new Dictionary<(int X, int Y), List<H4ArmyObject>>();
+            foreach (var o in map.Objects)
+            {
+                if (o.Z != z || o is not H4ArmyObject army) continue;
+                var key = (army.X, army.Y);
+                if (!armiesByCell.TryGetValue(key, out var list))
+                    armiesByCell[key] = list = new List<H4ArmyObject>();
+                list.Add(army);
+            }
+
+            foreach (var o in map.Objects)
+            {
+                if (o.Z != z || !IsLootObject(o) || !geom.IsInside(o.X, o.Y)) continue;
+                bool isClipped = hazard[o.X, o.Y] || (z == 0 && surfBlocked[o.X, o.Y]);
+                if (!isClipped) continue;
+
+                // Spiral outward to find the nearest clean, open, dry tile outside all mountain/rock footprints!
+                (int X, int Y)? safeSpot = null;
+                for (int rad = 1; rad <= 9 && safeSpot == null; rad++)
+                for (int dy = -rad; dy <= rad && safeSpot == null; dy++)
+                for (int dx = -rad; dx <= rad && safeSpot == null; dx++)
+                {
+                    if (Math.Abs(dx) != rad && Math.Abs(dy) != rad) continue;
+                    int nx = o.X + dx, ny = o.Y + dy;
+                    if (!geom.IsInsideWithMargin(nx, ny, 5)) continue;
+                    if (hazard[nx, ny] || taken[nx, ny]) continue;
+                    if (z == 0 && surfBlocked[nx, ny]) continue;
+                    var nt = geom.GetTile(layer, nx, ny);
+                    if (nt.Road != H4Road.None || nt.CaveStone != H4CaveStone.None) continue;
+                    if (nt.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
+                    safeSpot = (nx, ny);
+                }
+
+                if (safeSpot is { } sp)
+                {
+                    int oldX = o.X, oldY = o.Y;
+                    o.X = sp.X;
+                    o.Y = sp.Y;
+                    taken[sp.X, sp.Y] = true;
+                    if (armiesByCell.TryGetValue((oldX, oldY), out var guards))
+                    {
+                        foreach (var g in guards)
+                        {
+                            g.X = sp.X;
+                            g.Y = sp.Y;
+                        }
+                        armiesByCell.Remove((oldX, oldY));
+                    }
+                }
+                else
+                {
+                    toRemove.Add(o);
+                }
+            }
+        }
+
+        if (toRemove.Count > 0)
+            map.Objects.RemoveAll(o => toRemove.Contains(o));
     }
 
     /// <summary>

@@ -774,11 +774,15 @@ public sealed partial class H4MapGenerator
             return false;
         }
 
-        // Gold + Rare mines (filtered by Building Selector; Lucky Mega-Cavern adds extra Gold & Rare mines!)
+        // Gold + Rare mines (filtered by Building Selector; scales with size, ugTreasureMult, & Lucky Mega-Cavern!)
+        double ugTScale = Math.Clamp(treasureMult * (luckyMegaCavern ? 1.55 : 1.0), 0.25, 10.0);
+        double ugAScale = Math.Clamp(artifactMult * (luckyMegaCavern ? 1.65 : 1.0), 0.0, 10.0);
+        int extraGoldMines = (size >= 228 ? 1 : 0) + (ugTScale >= 1.8 ? 1 : 0) + (luckyMegaCavern ? 1 : 0);
         var ugMines = new List<RmgMineBlueprint> { H4ObjectCatalog.GoldMine, H4ObjectCatalog.GoldMine };
-        if (luckyMegaCavern) ugMines.Add(H4ObjectCatalog.GoldMine);
+        for (int gm = 0; gm < extraGoldMines; gm++) ugMines.Add(H4ObjectCatalog.GoldMine);
         ugMines.AddRange(H4ObjectCatalog.RareMines);
-        if (luckyMegaCavern) ugMines.AddRange(H4ObjectCatalog.RareMines.Take(2));
+        if (luckyMegaCavern || size >= 152 || ugTScale >= 1.4)
+            ugMines.AddRange(H4ObjectCatalog.RareMines.OrderBy(_ => rng.Next()).Take(ugTScale >= 2.0 ? 4 : 2));
         foreach (var mbp in ugMines)
         {
             if (!IsMineEnabled(enabledBuildings, mbp)) continue;
@@ -803,7 +807,7 @@ public sealed partial class H4MapGenerator
         }
 
         // High-tier biome dwellings (Lvl 3-4) + Shrines (Lvl 2-3) + Creature Banks (all respecting Building Selector!)
-        int[] ugDwLvls = luckyMegaCavern ? [3, 3, 4, 4] : [3, 3, 4];
+        int[] ugDwLvls = luckyMegaCavern || size >= 228 ? [3, 3, 4, 4] : [3, 3, 4];
         bool anyDwellingAllowed = enabledBuildings == null || H4ObjectCatalog.SpecificDwellings.Any(d => enabledBuildings.Contains(d.DefName));
         if (anyDwellingAllowed)
         {
@@ -826,7 +830,7 @@ public sealed partial class H4MapGenerator
         var ugAllowedBanks = enabledBuildings != null
             ? H4ObjectCatalog.CreatureBanks.Where(b => enabledBuildings.Contains(b.Name)).ToArray()
             : H4ObjectCatalog.CreatureBanks;
-        int ugBankCount = luckyMegaCavern ? 6 : 3;
+        int ugBankCount = Math.Clamp((int)Math.Round((luckyMegaCavern ? 6 : (size >= 228 ? 5 : 3)) * Math.Sqrt(Math.Max(0.5, ugTScale))), 1, 14);
         for (int b = 0; b < ugBankCount && ugAllowedBanks.Length > 0; b++)
         {
             var bankBp = ugAllowedBanks[rng.Next(ugAllowedBanks.Length)];
@@ -838,16 +842,15 @@ public sealed partial class H4MapGenerator
             MarkRect(ugOccupied, size, bp.X - 1, bp.Y - 1, bp.X + 3, bp.Y + 3);
         }
 
-        // Guarded underground treasure & Lore Artifact clusters (scales up to 1000%, +2x in Lucky Mega-Cavern!)
-        double ugTScale = Math.Clamp(treasureMult * (luckyMegaCavern ? 1.85 : 1.0), 0.25, 10.0);
-        double ugAScale = Math.Clamp(artifactMult * (luckyMegaCavern ? 2.0 : 1.0), 0.0, 10.0);
+        // Guarded underground treasure & Lore Artifact clusters (scales cleanly with map size + Underground sliders!)
         var ugPickups = H4ObjectCatalog.ClusterPickups
             .Select(p => p.TypeName is "random_artifact" or "magic_gem" ? p with { Weight = (int)Math.Round(p.Weight * ugAScale) } : p)
             .Where(p => p.Weight > 0)
             .ToArray();
-        int ugBudget = (int)Math.Round(48000 * ugTScale);
+        int baseUgBudget = size >= 228 ? 155000 : (size >= 152 ? 105000 : (size >= 100 ? 74000 : 44000));
+        int ugBudget = (int)Math.Round(baseUgBudget * ugTScale);
         int pickupWeight = ugPickups.Sum(p => p.Weight);
-        int maxUgAttempts = Math.Clamp((int)Math.Round(100 * Math.Max(1.0, ugTScale)), 100, 1200);
+        int maxUgAttempts = Math.Clamp((int)Math.Round((size >= 152 ? 220 : 140) * Math.Max(1.0, ugTScale)), 120, 1600);
         for (int attempt = 0; attempt < maxUgAttempts && ugBudget > 1500 && pickupWeight > 0; attempt++)
         {
             if (!TryFindUgSpot(2, 2, out var cp)) continue;
@@ -870,13 +873,54 @@ public sealed partial class H4MapGenerator
             int gy = antiSteal ? cp.Y : cp.Y + 1;
             if (geom.IsInside(gx, gy) && ugWalkable[gx, gy] && (antiSteal || (!ugOccupied[gx, gy] && !ugBlocked[gx, gy])))
             {
-                int gVal = Math.Clamp((int)(bp.Value * 1.3 * guardMult), 4500, 22000);
+                int gVal = Math.Clamp((int)(bp.Value * 1.25 * guardMult), 4000, 22000);
                 var gObj = H4ObjectCatalog.CreateGuard(_db, rng, gx, gy, gVal, cTer, z: 1);
                 map.Objects.Add(gObj);
                 ugOccupied[gx, gy] = true;
                 guardsPlaced++;
             }
             MarkRect(ugOccupied, size, cp.X - 1, cp.Y - 1, cp.X + 2, cp.Y + 2);
+        }
+
+        // Dedicated Underground Lore Artifact spawns (scaled directly by Underground Artifact slider!)
+        if (ugAScale > 0.05)
+        {
+            int baseUgArts = size >= 228 ? 10 : (size >= 152 ? 7 : 4);
+            int extraUgArts = Math.Clamp((int)Math.Round(baseUgArts * ugAScale), 1, 45);
+            for (int ea = 0; ea < extraUgArts; ea++)
+            {
+                if (!TryFindUgSpot(2, 2, out var ap)) continue;
+                var aTer = geom.GetTile(ugLayer, ap.X, ap.Y).Terrain;
+                int minT = ea % 3 == 0 ? 3 : 2;
+                map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(aTer, null, minT, 4, allowedArtifactIds, rng, ap.X, ap.Y, z: 1, isEquilibris: isEquilibris));
+                ugOccupied[ap.X, ap.Y] = true;
+                int agx = antiSteal ? ap.X : ap.X + 1;
+                int agy = antiSteal ? ap.Y : ap.Y + 1;
+                if (geom.IsInside(agx, agy) && ugWalkable[agx, agy] && !ugIsWater[agx, agy] && (antiSteal || (!ugOccupied[agx, agy] && !ugBlocked[agx, agy])))
+                {
+                    int gVal = Math.Clamp((int)Math.Round((minT >= 3 ? 12000 : 7500) * guardMult), 3500, 24000);
+                    map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, agx, agy, gVal, aTer, z: 1));
+                    ugOccupied[agx, agy] = true;
+                    guardsPlaced++;
+                }
+                MarkRect(ugOccupied, size, ap.X - 1, ap.Y - 1, ap.X + 2, ap.Y + 2);
+            }
+        }
+
+        // Loose Underground Resource Piles & Chests (makes exploring cave corridors feel rewarding like surface!)
+        var ugLoosePiles = H4ObjectCatalog.ClusterPickups
+            .Where(p => p.IsMaterialPile || p.Name is "Treasure Chest" or "Campfire" or "Skeleton Corpse")
+            .ToArray();
+        int baseLoose = size >= 228 ? 24 : (size >= 152 ? 16 : 10);
+        int looseTarget = Math.Clamp((int)Math.Round(baseLoose * Math.Pow(ugTScale, 0.85)), 4, 90);
+        for (int lp = 0; lp < looseTarget && ugLoosePiles.Length > 0; lp++)
+        {
+            if (!TryFindUgSpot(1, 1, out var pp)) continue;
+            var bp = ugLoosePiles[rng.Next(ugLoosePiles.Length)];
+            var item = H4ObjectCatalog.Instantiate(bp, pp.X, pp.Y);
+            item.Z = 1;
+            map.Objects.Add(item);
+            ugOccupied[pp.X, pp.Y] = true;
         }
 
         // Optional Underground Wandering Neutral Patrols!

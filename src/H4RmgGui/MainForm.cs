@@ -12,7 +12,7 @@ namespace H4RmgGui;
 /// </summary>
 public sealed class MainForm : Form
 {
-    public const string AppVersion = "v1.23";
+    public const string AppVersion = "v1.24";
     private readonly ComboBox _cmbLanguage;
     private readonly ComboBox _cmbProfile;
     private readonly TextBox _txtDataDir;
@@ -339,7 +339,18 @@ public sealed class MainForm : Form
         btnOpenOut.Margin = new Padding(4, 0, 0, 0);
         saveRow.Controls.Add(_btnSave, 0, 0);
         saveRow.Controls.Add(btnOpenOut, 1, 0);
-        AddFullRow(saveRow, 4, 8);
+        AddFullRow(saveRow, 4, 4);
+
+        var btnCheckUpdates = CreateActionButton("🔄  Проверить обновления (GitHub)", () =>
+        {
+            using var upd = new UpdateDialog(SelectedLanguage);
+            upd.ShowDialog(this);
+        });
+        btnCheckUpdates.BackColor = Color.FromArgb(44, 52, 68);
+        btnCheckUpdates.ForeColor = Color.FromArgb(165, 215, 255);
+        btnCheckUpdates.Padding = new Padding(8, 5, 8, 5);
+        _i18nControls.Add((btnCheckUpdates, "🔄  Проверить обновления (GitHub)", "🔄  Check for Updates (GitHub)"));
+        AddFullRow(btnCheckUpdates, 2, 8);
 
         // === RIGHT PANEL: Interactive Zoomable 2D Preview ===
         var rightLayout = new TableLayoutPanel
@@ -673,7 +684,13 @@ public sealed class MainForm : Form
     {
         bool en = SelectedLanguage == H4Language.English;
         var tags = new List<string>();
-        if (_tuning.HasUnderground) tags.Add(en ? "Underground" : "Подземелье");
+        if (_tuning.HasUnderground)
+        {
+            tags.Add(_tuning.SeparateUndergroundSliders
+                ? (en ? $"Underground ({_tuning.UgTreasurePercent}%/{_tuning.UgArtifactPercent}%)"
+                      : $"Подземелье ({_tuning.UgTreasurePercent}%/{_tuning.UgArtifactPercent}%)")
+                : (en ? "Underground" : "Подземелье"));
+        }
         if (_tuning.EnablePortals) tags.Add(en ? "Portals" : "Порталы");
         if (_tuning.RandomizeBiomesAndLayout) tags.Add(en ? "Random Biomes" : "Рандом биомов");
         if (_tuning.BiomeMatchedTowns) tags.Add(en ? "Native Towns" : "Города по биомам");
@@ -891,7 +908,8 @@ public sealed class MainForm : Form
                 RandomEvents: _scripts.ToRandomEventOptions(),
                 Alliances: _alliances.ToConfig(),
                 EnableBossHeroes: _tuning.EnableBossHeroes,
-                EnableWorldWeeks: _scripts.EnableWorldWeeks
+                EnableWorldWeeks: _scripts.EnableWorldWeeks,
+                Underground: _tuning.ToUndergroundTuning()
             ));
 
             bool hasUg = _lastResult.Map.Layers.Count >= 2;
