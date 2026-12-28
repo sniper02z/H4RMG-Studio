@@ -524,19 +524,43 @@ public sealed partial class H4MapGenerator
             }
             else
             {
-                // Lighter 1-tile shore check for Lighthouses & Ferries (rejecting river mouths!)
-                if (isWater[x, y] || blocked[x, y]) continue;
-                if (layer != null && geom.GetTile(layer, x, y).Terrain == H4Terrain.WaterRiver) continue;
+                // Full 2x2 dry shore pad for Lighthouses & Ferries so base + entrance door NEVER hang over water!
+                bool padDry = true;
+                for (int py = 0; py <= 1 && padDry; py++)
+                for (int px = 0; px <= 1 && padDry; px++)
+                {
+                    int tx = x + px, ty = y + py;
+                    if (!geom.IsInsideWithMargin(tx, ty, 5) || isWater[tx, ty] || blocked[tx, ty])
+                        padDry = false;
+                    else if (layer != null && geom.GetTile(layer, tx, ty).Terrain == H4Terrain.WaterRiver)
+                        padDry = false;
+                }
+                if (!padDry) continue;
+
+                // Must touch open lake/sea water along the outer perimeter of the 2x2 pad AND have a dry entrance approach!
                 bool touchesWater = false;
                 (int X, int Y)? dryNeighbor = null;
-                foreach (var (dx, dy) in H4GridGeometry.Dirs4)
+                for (int py = -1; py <= 2; py++)
+                for (int px = -1; px <= 2; px++)
                 {
-                    int nx = x + dx, ny = y + dy;
+                    if (px is 0 or 1 && py is 0 or 1) continue;
+                    // Only cardinal perimeter neighbors of the 2x2 pad (skip far corners)
+                    if ((px is -1 or 2) && (py is -1 or 2)) continue;
+                    int nx = x + px, ny = y + py;
                     if (!geom.IsInside(nx, ny)) continue;
-                    if (isWater[nx, ny]) touchesWater = true;
-                    else if (!blocked[nx, ny] && (layer == null || geom.GetTile(layer, nx, ny).Terrain != H4Terrain.WaterRiver)) dryNeighbor = (nx, ny);
+                    if (isWater[nx, ny])
+                        touchesWater = true;
+                    else if (!blocked[nx, ny] && (layer == null || geom.GetTile(layer, nx, ny).Terrain != H4Terrain.WaterRiver))
+                    {
+                        // Prefer bottom/right entrance side (py == 2 or px == 2) as dry approach
+                        if (dryNeighbor == null || py == 2 || px == 2)
+                            dryNeighbor = (nx, ny);
+                    }
                 }
-                if (!touchesWater || dryNeighbor == null) continue;
+                // Ensure the south entrance front (x+1, y+2) or (x, y+2) is dry land so the Lighthouse door never hovers over water!
+                bool doorFrontDry = (geom.IsInside(x + 1, y + 2) && !isWater[x + 1, y + 2] && !blocked[x + 1, y + 2])
+                                 || (geom.IsInside(x, y + 2) && !isWater[x, y + 2] && !blocked[x, y + 2]);
+                if (!touchesWater || dryNeighbor == null || !doorFrontDry) continue;
 
                 double d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
                 if (d2 < bestDist)
@@ -546,6 +570,51 @@ public sealed partial class H4MapGenerator
                     landEntry = dryNeighbor.Value;
                     found = true;
                 }
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// Finds a coastal spot matching the EXACT single orientation of `water objects.Ferry` (verified in heroes4.h4r):
+    /// wooden pier posts on dry shore along -Y (y-1..y), splash/teleport water end extending into open water along +Y (y+1..y+2).
+    /// Guarantees the Ferry pier always extends perpendicularly from dry beach straight into open water!
+    /// </summary>
+    private static bool TryFindFerrySpot(
+        H4GridGeometry geom, H4TerrainLayer? layer, int[,] zoneGrid, bool[,] isWater, bool[,] blocked,
+        int zoneId, int cx, int cy, out (int X, int Y) ferryPos, Func<int, int, bool>? extraReject = null)
+    {
+        double bestDist = double.MaxValue;
+        ferryPos = default;
+        bool found = false;
+
+        bool IsDryShore(int px, int py)
+        {
+            if (!geom.IsInsideWithMargin(px, py, 5) || isWater[px, py] || blocked[px, py]) return false;
+            if (layer != null && geom.GetTile(layer, px, py).Terrain == H4Terrain.WaterRiver) return false;
+            return true;
+        }
+        bool IsOpenSea(int px, int py) => geom.IsInsideWithMargin(px, py, 4) && isWater[px, py];
+
+        foreach (var (x, y) in geom.EnumerateAllCells())
+        {
+            if (!geom.IsInsideWithMargin(x, y, 6) || zoneGrid[x, y] != zoneId) continue;
+            if (extraReject != null && extraReject(x, y)) continue;
+
+            // Anchor (x, y) sits right at the water's edge:
+            // - Dry beach & approach behind the pier (-Y): (x, y), (x, y-1), (x, y-2), plus lateral shore (x-1, y-1) or (x+1, y-1)
+            // - Open sea water in front of the pier (+Y): (x, y+1), (x, y+2), (x-1, y+2), (x+1, y+2)
+            if (!IsDryShore(x, y) || !IsDryShore(x, y - 1) || !IsDryShore(x, y - 2)) continue;
+            if (!IsDryShore(x - 1, y - 1) && !IsDryShore(x + 1, y - 1)) continue;
+            if (!IsOpenSea(x, y + 1) || !IsOpenSea(x, y + 2)) continue;
+            if (!IsOpenSea(x - 1, y + 2) && !IsOpenSea(x + 1, y + 2)) continue;
+
+            double d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+            if (d2 < bestDist)
+            {
+                bestDist = d2;
+                ferryPos = (x, y);
+                found = true;
             }
         }
         return found;

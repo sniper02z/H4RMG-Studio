@@ -823,9 +823,28 @@ public sealed partial class H4MapGenerator
                     _ => BiomeDecorKind.Moss
                 }
             };
+
+            // Keep multi-tile underground props (especially large Dragon/Dino Skeletons!) strictly inside open cavern floor
+            // so sprites NEVER poke through cavern walls into the black CaveNoEdge void!
+            int wallClearance = dk == BiomeDecorKind.Skeletons ? 2 : (dk is BiomeDecorKind.Mushrooms or BiomeDecorKind.Moss ? 0 : 1);
+            if (wallClearance > 0)
+            {
+                bool clearOfWalls = true;
+                for (int cy = -wallClearance; cy <= wallClearance && clearOfWalls; cy++)
+                for (int cx = -wallClearance; cx <= wallClearance && clearOfWalls; cx++)
+                {
+                    int nx = dx + cx, ny = dy + cy;
+                    if (!geom.IsInside(nx, ny) || !ugWalkable[nx, ny] || ugIsWater[nx, ny])
+                        clearOfWalls = false;
+                }
+                if (!clearOfWalls) continue;
+            }
+
             map.Objects.Add(H4BiomeRegistry.InstantiateDecor(dk, rng, dx, dy, z: 1, terrain: ter));
             ugOccupied[dx, dy] = true;
             ugBlocked[dx, dy] = true;
+            if (dk == BiomeDecorKind.Skeletons)
+                MarkRect(ugOccupied, size, dx - 1, dy - 1, dx + 1, dy + 1);
         }
         double megaGuardBoost = luckyMegaCavern ? 1.35 : 1.0;
         foreach (var (mx, my) in tunnelMidpoints)

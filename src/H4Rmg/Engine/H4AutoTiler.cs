@@ -466,20 +466,47 @@ public static class H4AutoTiler
                 bool convexWaterCorner = (wn && ww) || (wn && we) || (ws && ww) || (ws && we);
                 if (convexWaterCorner)
                 {
-                    ushort capeMask = LookupNearest(H4OverlayTables.TerrainLowMaskMap, allWaterMask, 0x05);
+                    // Canonicalize diagonal water bits to match exact convex corners only:
+                    // strips orphan diagonals (like 0x54 -> 0x06 rotated 90 deg!) and normalizes S+E (0x50 -> 0xD0 = 0x05)
+                    // so SandBeach / land capes NEVER get sharp inverted square water notches!
+                    int cleanWaterMask = allWaterMask & (2 | 8 | 16 | 64);
+                    if (wn && ww) cleanWaterMask |= 1;
+                    if (wn && we) cleanWaterMask |= 4;
+                    if (ws && ww) cleanWaterMask |= 32;
+                    if (ws && we) cleanWaterMask |= 128;
+                    ushort capeMask = LookupNearest(H4OverlayTables.TerrainLowMaskMap, cleanWaterMask, 0x05);
                     tile.TerrainOverlays.Add(new H4TerrainOverlay(dominantWaterT, capeMask, (byte)rng.Next(5)));
                 }
             }
 
-            foreach (var (otherT, nbMask) in otherMasks.OrderBy(kv => TerrainPriority(kv.Key)))
+            foreach (var (otherT, rawNbMask) in otherMasks.OrderBy(kv => TerrainPriority(kv.Key)))
             {
                 if (IsWaterOrRiver(otherT)) continue;
-                bool n = (nbMask & 2) != 0, w = (nbMask & 8) != 0, e = (nbMask & 16) != 0, s = (nbMask & 64) != 0;
+                bool n = (rawNbMask & 2) != 0, w = (rawNbMask & 8) != 0, e = (rawNbMask & 16) != 0, s = (rawNbMask & 64) != 0;
                 if (!n && !w && !e && !s) continue;
 
                 bool higherPriority = TerrainPriority(otherT) > TerrainPriority(selfT);
                 bool convexCorner = (n && w) || (n && e) || (s && w) || (s && e);
                 if (!higherPriority && !convexCorner) continue;
+
+                // Clean orphan diagonal bits so multi-terrain junctions (e.g. Snow/Rough/River) NEVER emit
+                // inverted triangular holes (like 0x50 -> 0x46 or 0x54 -> 0x06)!
+                int nbMask = rawNbMask;
+                if (!higherPriority)
+                {
+                    nbMask &= (2 | 8 | 16 | 64);
+                    if (n && w) nbMask |= 1;
+                    if (n && e) nbMask |= 4;
+                    if (s && w) nbMask |= 32;
+                    if (s && e) nbMask |= 128;
+                }
+                else
+                {
+                    if (!n && !w) nbMask &= ~1;
+                    if (!n && !e) nbMask &= ~4;
+                    if (!s && !w) nbMask &= ~32;
+                    if (!s && !e) nbMask &= ~128;
+                }
 
                 var table = higherPriority ? H4OverlayTables.TerrainHighMaskMap : H4OverlayTables.TerrainLowMaskMap;
                 if (table.TryGetValue(nbMask, out ushort ovMask))
@@ -526,6 +553,10 @@ public static class H4AutoTiler
             }
             else if (dominantRoad != 0)
             {
+                // NEVER bleed RoadEdge cobble corners onto Water/River tiles (except verified bridge cells)!
+                if (IsWaterOrRiver((ushort)tile.Terrain) && !(bridgeTiles != null && bridgeTiles.Contains((x, y))))
+                    continue;
+
                 // RoadEdge overlays belong ONLY inside inner diagonal corners (N+E, W+S, N+W, E+S) —
                 // NEVER along straight sides of a road (which produced floating triangles!).
                 bool n = (rdMask & 2) != 0, w = (rdMask & 8) != 0, e = (rdMask & 16) != 0, s = (rdMask & 64) != 0;

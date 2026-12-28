@@ -1574,6 +1574,9 @@ public sealed partial class H4MapGenerator
                         FaceRight = shipFaceRight,
                         Owner = z.Type == ZoneType.PlayerStart && z.OwnerPlayerIndex is int spIdx ? (H4PlayerColor)spIdx : H4PlayerColor.Neutral
                     });
+                    // Clear any pre-placed shoreline rocks/reeds inside the Shipyard footprint + 1-tile halo!
+                    map.Objects.RemoveAll(o => o.Z == 0 && o is H4AlignedObject ao && ao.TypeName == "decorative"
+                        && ao.X >= shipPos.X - 1 && ao.X <= shipPos.X + 3 && ao.Y >= shipPos.Y - 1 && ao.Y <= shipPos.Y + 3);
                     if (shipFaceRight)
                     {
                         MarkRect(blocked, size, shipPos.X, shipPos.Y, shipPos.X + 2, shipPos.Y + 2);
@@ -1593,6 +1596,9 @@ public sealed partial class H4MapGenerator
                         TryFindCoastalShipyardSpot(geom, layer, zoneGrid, isWater, blocked, z.Id, shipPos.X + 12, shipPos.Y + 12, out var lhPos, out _, out _, strictShipyardFootprint: false,
                             extraReject: (cxL, cyL) => (cxL - shipPos.X) * (cxL - shipPos.X) + (cyL - shipPos.Y) * (cyL - shipPos.Y) < 25))
                     {
+                        // Clear any pre-placed shoreline rocks/reeds/shrubs overlapping the Lighthouse 2x2 body + 1-tile halo!
+                        map.Objects.RemoveAll(o => o.Z == 0 && o is H4AlignedObject ao && ao.TypeName == "decorative"
+                            && ao.X >= lhPos.X - 1 && ao.X <= lhPos.X + 2 && ao.Y >= lhPos.Y - 1 && ao.Y <= lhPos.Y + 2);
                         map.Objects.Add(new H4LighthouseObject { X = lhPos.X, Y = lhPos.Y, Z = 0, Owner = H4PlayerColor.Neutral });
                         MarkRect(blocked, size, lhPos.X, lhPos.Y, lhPos.X + 1, lhPos.Y + 1);
                         MarkRect(occupied, size, lhPos.X - 1, lhPos.Y - 1, lhPos.X + 2, lhPos.Y + 2);
@@ -1794,15 +1800,18 @@ public sealed partial class H4MapGenerator
                 var za = tpl.Zones[zi];
                 var zb = tpl.Zones[zi + 1];
                 if (!townGates.TryGetValue(za.Id, out var ga) || !townGates.TryGetValue(zb.Id, out var gb)) continue;
-                if (TryFindCoastalShipyardSpot(geom, layer, zoneGrid, isWater, blocked, za.Id, ga.X - 10, ga.Y + 10, out var fa, out _, out _, strictShipyardFootprint: false, extraReject: TooCloseToCoastStruct) &&
-                    TryFindCoastalShipyardSpot(geom, layer, zoneGrid, isWater, blocked, zb.Id, gb.X - 10, gb.Y + 10, out var fb, out _, out _, strictShipyardFootprint: false, extraReject: TooCloseToCoastStruct))
+                if (TryFindFerrySpot(geom, layer, zoneGrid, isWater, blocked, za.Id, ga.X - 10, ga.Y + 10, out var fa, extraReject: TooCloseToCoastStruct) &&
+                    TryFindFerrySpot(geom, layer, zoneGrid, isWater, blocked, zb.Id, gb.X - 10, gb.Y + 10, out var fb, extraReject: TooCloseToCoastStruct))
                 {
+                    map.Objects.RemoveAll(o => o.Z == 0 && o is H4AlignedObject ao && ao.TypeName == "decorative"
+                        && ((ao.X >= fa.X - 1 && ao.X <= fa.X + 1 && ao.Y >= fa.Y - 2 && ao.Y <= fa.Y + 2)
+                         || (ao.X >= fb.X - 1 && ao.X <= fb.X + 1 && ao.Y >= fb.Y - 2 && ao.Y <= fb.Y + 2)));
                     map.Objects.Add(H4ObjectCatalog.CreateFerry(fa.X, fa.Y, ferryCh));
                     map.Objects.Add(H4ObjectCatalog.CreateFerry(fb.X, fb.Y, ferryCh));
                     MarkRect(blocked, size, fa.X, fa.Y, fa.X + 1, fa.Y + 1);
                     MarkRect(blocked, size, fb.X, fb.Y, fb.X + 1, fb.Y + 1);
-                    MarkRect(occupied, size, fa.X - 1, fa.Y - 1, fa.X + 2, fa.Y + 2);
-                    MarkRect(occupied, size, fb.X - 1, fb.Y - 1, fb.X + 2, fb.Y + 2);
+                    MarkRect(occupied, size, fa.X - 1, fa.Y - 2, fa.X + 1, fa.Y + 2);
+                    MarkRect(occupied, size, fb.X - 1, fb.Y - 2, fb.X + 1, fb.Y + 2);
                     placedCoastSpots.Add(fa);
                     placedCoastSpots.Add(fb);
                     ferryCh++;
@@ -2249,10 +2258,12 @@ public sealed partial class H4MapGenerator
                         if (d2 < minDist * minDist) return false;
                     }
                     if (!IsRectFree(geom, occupied, blocked, roadMask, isBorder, cxCand - 2, cyCand - 2, 5, 5, pad: 0)) return false;
-                    // Scan EVERY tile (stride 1!) within rad + 2 so 1-tile highways, rivers, lakes, borders, and mines are NEVER stomped!
-                    int clearR = rad + 2;
+                    // Scan EVERY tile (stride 1!) covering full oval/clover reach (rad*1.25 + 2) so highways, rivers, lakes,
+                    // zone border mountain ridges, and existing structures are NEVER stomped!
+                    int clearR = (int)Math.Ceiling(rad * 1.25) + 2;
                     int clearR2 = clearR * clearR;
                     int innerR2 = (rad + 1) * (rad + 1);
+                    int coreR2 = Math.Max(4, (rad - 1) * (rad - 1));
                     for (int dy = -clearR; dy <= clearR; dy++)
                     for (int dx = -clearR; dx <= clearR; dx++)
                     {
@@ -2261,7 +2272,11 @@ public sealed partial class H4MapGenerator
                         int tx = cxCand + dx, ty = cyCand + dy;
                         if (!geom.IsInside(tx, ty) || roadMask[tx, ty] || isWater[tx, ty] || geom.GetTile(layer, tx, ty).Terrain == H4Terrain.WaterRiver)
                             return false;
-                        if (d2 <= innerR2 && (isBorder[tx, ty] || (!allowSharedWall && (blocked[tx, ty] || occupied[tx, ty]))))
+                        if (isBorder[tx, ty])
+                            return false;
+                        if (d2 <= coreR2 && blocked[tx, ty])
+                            return false;
+                        if (d2 <= innerR2 && !allowSharedWall && (blocked[tx, ty] || occupied[tx, ty]))
                             return false;
                     }
                     return true;

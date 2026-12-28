@@ -1358,8 +1358,10 @@ public sealed partial class H4MapGenerator
     {
         int size = geom.Size;
         var blastableAnchors = new HashSet<(int X, int Y)>();
+        var mountainAnchors = new HashSet<(int X, int Y)>();
         var blastableCells = new HashSet<(int X, int Y)>();
         var nonDecorCells = new HashSet<(int X, int Y)>();
+        var rewardCells = new HashSet<(int X, int Y)>();
         foreach (var o in map.Objects)
         {
             if (o.Z != 0) continue;
@@ -1372,6 +1374,7 @@ public sealed partial class H4MapGenerator
                     // 2x2 mountains block [X..X+1] x [Y..Y+1]; register all 4 cells so ray-casts never abort on non-anchor tiles!
                     if (ao.SubTypeName == "mountain")
                     {
+                        mountainAnchors.Add((ao.X, ao.Y));
                         blastableCells.Add((ao.X + 1, ao.Y));
                         blastableCells.Add((ao.X, ao.Y + 1));
                         blastableCells.Add((ao.X + 1, ao.Y + 1));
@@ -1381,6 +1384,12 @@ public sealed partial class H4MapGenerator
             else
             {
                 nonDecorCells.Add((o.X, o.Y));
+                // Track genuine playable rewards/buildings (excluding armies, border gates, event triggers, bombs)
+                if (o is not H4ArmyObject && o is not H4EventTriggerObject && o is not H4BombObject
+                    && !(o is H4AlignedObject ga && ga.TypeName is "border_gate" or "keymaster_tent"))
+                {
+                    rewardCells.Add((o.X, o.Y));
+                }
             }
         }
         if (blastableAnchors.Count == 0) return;
@@ -1429,6 +1438,77 @@ public sealed partial class H4MapGenerator
             return -1;
         }
 
+        // Verifies that (sx, sy) sits in a genuinely large open playable region (>= minCells reachable tiles),
+        // NEVER a tiny dead-end pocket pinched against the black diamond map edge!
+        bool HasOpenArea(int sx, int sy, int minCells, Func<int, int, bool>? extraBlocked = null)
+        {
+            var seen = new HashSet<(int, int)> { (sx, sy) };
+            var q = new Queue<(int X, int Y)>();
+            q.Enqueue((sx, sy));
+            while (q.Count > 0 && seen.Count < minCells)
+            {
+                var (x, y) = q.Dequeue();
+                foreach (var (dx, dy) in H4GridGeometry.Dirs8)
+                {
+                    int nx = x + dx, ny = y + dy;
+                    if (seen.Contains((nx, ny)) || !IsDryWalkable(nx, ny)) continue;
+                    if (extraBlocked != null && extraBlocked(nx, ny)) continue;
+                    seen.Add((nx, ny));
+                    if (seen.Count >= minCells) return true;
+                    q.Enqueue((nx, ny));
+                }
+            }
+            return seen.Count >= minCells;
+        }
+
+        // Simulates detonating `breachSet` in memory and verifies by BFS that a clean short path
+        // (<= maxPostSteps) actually opens from (sx, sy) to (tx, ty) with ZERO leftover blocking layer behind the bombs!
+        bool BlastOpensPass(int sx, int sy, int tx, int ty, HashSet<(int X, int Y)> breachSet, int maxPostSteps, Func<int, int, bool>? extraBlocked = null)
+        {
+            var blastedOpen = new HashSet<(int X, int Y)>();
+            foreach (var (bx, by) in breachSet)
+            {
+                blastedOpen.Add((bx, by));
+                if (mountainAnchors.Contains((bx, by)))
+                {
+                    blastedOpen.Add((bx + 1, by));
+                    blastedOpen.Add((bx, by + 1));
+                    blastedOpen.Add((bx + 1, by + 1));
+                }
+            }
+            bool IsPostWalkable(int x, int y)
+            {
+                if (!geom.IsInsideWithMargin(x, y, 5)) return false;
+                if (extraBlocked != null && extraBlocked(x, y)) return false;
+                if (IsDryWalkable(x, y)) return true;
+                if (!blastedOpen.Contains((x, y)) || nonDecorCells.Contains((x, y))) return false;
+                var t = geom.GetTile(layer, x, y).Terrain;
+                return t is not (H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver);
+            }
+
+            var dist = new Dictionary<(int, int), int>(128) { [(sx, sy)] = 0 };
+            var q = new Queue<(int X, int Y)>();
+            q.Enqueue((sx, sy));
+            while (q.Count > 0)
+            {
+                var (x, y) = q.Dequeue();
+                int d = dist[(x, y)];
+                if (d >= maxPostSteps) continue;
+                foreach (var (dx, dy) in H4GridGeometry.Dirs8)
+                {
+                    int nx = x + dx, ny = y + dy;
+                    if (!IsPostWalkable(nx, ny)) continue;
+                    if (nx == tx && ny == ty) return true;
+                    if (!dist.ContainsKey((nx, ny)))
+                    {
+                        dist[(nx, ny)] = d + 1;
+                        q.Enqueue((nx, ny));
+                    }
+                }
+            }
+            return false;
+        }
+
         int eventsPlaced = 0;
         var usedBombs = new HashSet<(int X, int Y)>();
 
@@ -1438,6 +1518,8 @@ public sealed partial class H4MapGenerator
             (int Dx, int Dy)[] sectorDirs = [(0, 1), (1, 0), (0, -1), (-1, 0)];
             var candidates = placedMicroBiomes
                 .Where(m => m.IsWalled && (m.HasGate || m.GuardValue >= 5000))
+                // Only offer sappers into mini-biomes that genuinely contain >= 2 real rewards/buildings inside!
+                .Where(m => rewardCells.Count(rc => (rc.X - m.X) * (rc.X - m.X) + (rc.Y - m.Y) * (rc.Y - m.Y) <= (m.R + 1) * (m.R + 1)) >= 2)
                 .OrderByDescending(m => m.HasGate ? 1 : 0)
                 .ThenBy(_ => rng.Next())
                 .ToList();
@@ -1498,7 +1580,9 @@ public sealed partial class H4MapGenerator
 
                         if (insideTile is not { } inP || outsideTile is not { } outP || wallLine.Count is < 1 or > 5)
                             continue;
-                        if (CountOpenNeighbors(outP.X, outP.Y) < 3) continue;
+                        // Keep sapper backdoor well away from the black diamond map edge & pinched edge pockets!
+                        if (!geom.IsInsideWithMargin(outP.X, outP.Y, 10)) continue;
+                        if (CountOpenNeighbors(outP.X, outP.Y) < 5) continue;
                         if (townCenters.Any(tc => (tc.X - outP.X) * (tc.X - outP.X) + (tc.Y - outP.Y) * (tc.Y - outP.Y) < 100))
                             continue;
 
@@ -1512,6 +1596,9 @@ public sealed partial class H4MapGenerator
                             return alongFront >= Math.Max(2, mb.R - 3) && alongFront <= (int)Math.Ceiling(mb.R * 1.6) + 3 && perpFront <= 4;
                         }
                         if (BoundedWalkDist(outP.X, outP.Y, inP.X, inP.Y, maxSteps: 26, extraBlocked: IsFrontEntrance) >= 0)
+                            continue;
+                        // Confirm outP opens onto a broad playable exterior (>= 40 tiles), NOT a dead-end rim pocket!
+                        if (!HasOpenArea(outP.X, outP.Y, minCells: 40, extraBlocked: IsFrontEntrance))
                             continue;
 
                         // Collect every real decorative obstacle anchor along the breach (width +/-1..2 to catch 2x2 mountain anchors!)
@@ -1527,6 +1614,9 @@ public sealed partial class H4MapGenerator
                             }
                         }
                         if (breachSet.Count < 1 || breachSet.Overlaps(usedBombs)) continue;
+                        // CRITICAL SIMULATION CHECK: confirm detonating breachSet truly opens a clean pass from outP into inP!
+                        if (!BlastOpensPass(outP.X, outP.Y, inP.X, inP.Y, breachSet, maxPostSteps: 8, extraBlocked: IsFrontEntrance))
+                            continue;
 
                         string evName = $"BackdoorSappers #{eventSeq++}";
                         string bombName = $"BackdoorBlast_{eventSeq}";
@@ -1616,7 +1706,9 @@ public sealed partial class H4MapGenerator
 
                     int stepsBetween = Math.Max(Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y)) - 1;
                     if (stepsBetween is < 1 or > 5) continue;
-                    if (CountOpenNeighbors(a.X, a.Y) < 4 || CountOpenNeighbors(b.X, b.Y) < 4) continue;
+                    // Never blast into a map-edge sliver or tiny dead-end pocket!
+                    if (!geom.IsInsideWithMargin(a.X, a.Y, 10) || !geom.IsInsideWithMargin(b.X, b.Y, 10)) continue;
+                    if (CountOpenNeighbors(a.X, a.Y) < 5 || CountOpenNeighbors(b.X, b.Y) < 5) continue;
 
                     // Collect all blastable obstacle anchors inside the barrier footprint (including +/-2 around centerline for 2x2 mountain anchors)
                     var breachSet = new HashSet<(int X, int Y)>();
@@ -1633,8 +1725,13 @@ public sealed partial class H4MapGenerator
                     }
                     if (breachSet.Count < 1 || breachSet.Overlaps(usedBombs)) continue;
 
-                    // CRITICAL CHECK: confirm A and B are truly blocked from each other (detour >= 21 steps or unreachable!)
-                    if (BoundedWalkDist(a.X, a.Y, b.X, b.Y, maxSteps: 20) >= 0) continue;
+                    // CRITICAL CHECKS:
+                    // 1) A and B are truly separated before blast (detour >= 23 steps or fully blocked)
+                    // 2) BOTH A and B open into large playable areas (>= 40 open tiles — never a dead end!)
+                    // 3) Simulated detonation of breachSet truly opens a clean pass (<= 9 steps) between A and B!
+                    if (BoundedWalkDist(a.X, a.Y, b.X, b.Y, maxSteps: 22) >= 0) continue;
+                    if (!HasOpenArea(a.X, a.Y, minCells: 40) || !HasOpenArea(b.X, b.Y, minCells: 40)) continue;
+                    if (!BlastOpensPass(a.X, a.Y, b.X, b.Y, breachSet, maxPostSteps: 9)) continue;
 
                     string bombName = $"BlockedPassBlast_{eventSeq++}";
                     foreach (var (bx, by) in breachSet)

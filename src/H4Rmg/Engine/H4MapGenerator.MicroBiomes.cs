@@ -41,7 +41,7 @@ public sealed partial class H4MapGenerator
         int shapeKind = spec.Style == MicroBiomeStyle.ForestMaze ? 4
             : (spec.Category is "Arcane" or "Market" or "Vault" or "War") ? (rng.NextDouble() < 0.6 ? 1 : 0)
             : rng.Next(5);
-        int scanR = (int)Math.Ceiling(r * 1.45);
+        int scanR = (int)Math.Ceiling(r * 1.25);
 
         double ShapeNormDist(int dx, int dy)
         {
@@ -50,11 +50,11 @@ public sealed partial class H4MapGenerator
             double ang = Math.Atan2(dy, dx);
             return shapeKind switch
             {
-                0 => Math.Sqrt((rx / (r * 1.38)) * (rx / (r * 1.38)) + (ry / (r * 0.74)) * (ry / (r * 0.74))),
-                1 => (Math.Abs(rx) + Math.Abs(ry)) / (r * 1.32) * 0.65 + Math.Max(Math.Abs(rx), Math.Abs(ry)) / (r * 0.96) * 0.35,
-                2 => Math.Sqrt(dx * dx + dy * dy) / (r * (0.94 + 0.24 * Math.Sin(ang * 3.0 + phase) + 0.10 * Math.Cos(ang * 2.0 - phase))),
-                3 => Math.Sqrt((rx / (r * 1.25)) * (rx / (r * 1.25)) + ((ry + r * 0.18 * Math.Sin(rx * 0.22)) / (r * 0.82)) * ((ry + r * 0.18 * Math.Sin(rx * 0.22)) / (r * 0.82))),
-                _ => Math.Sqrt(dx * dx + dy * dy) / (r * (0.96 + 0.16 * Math.Sin(ang * 3.0 + phase) + 0.12 * Math.Cos(ang * 5.0 + phase * 0.7)))
+                0 => Math.Sqrt((rx / (r * 1.18)) * (rx / (r * 1.18)) + (ry / (r * 0.82)) * (ry / (r * 0.82))),
+                1 => (Math.Abs(rx) + Math.Abs(ry)) / (r * 1.28) * 0.65 + Math.Max(Math.Abs(rx), Math.Abs(ry)) / (r * 0.96) * 0.35,
+                2 => Math.Sqrt(dx * dx + dy * dy) / (r * (0.94 + 0.20 * Math.Sin(ang * 3.0 + phase) + 0.08 * Math.Cos(ang * 2.0 - phase))),
+                3 => Math.Sqrt((rx / (r * 1.16)) * (rx / (r * 1.16)) + ((ry + r * 0.16 * Math.Sin(rx * 0.22)) / (r * 0.84)) * ((ry + r * 0.16 * Math.Sin(rx * 0.22)) / (r * 0.84))),
+                _ => Math.Sqrt(dx * dx + dy * dy) / (r * (0.96 + 0.15 * Math.Sin(ang * 3.0 + phase) + 0.10 * Math.Cos(ang * 5.0 + phase * 0.7)))
             };
         }
 
@@ -190,6 +190,17 @@ public sealed partial class H4MapGenerator
                 if (geom.IsInsideWithMargin(fortGx, fortGy, 5) && !roadMask[fortGx, fortGy])
                 {
                     bool fr = entryAngleSector is 1 or 3;
+                    int outDx = entryAngleSector == 1 ? 1 : entryAngleSector == 3 ? -1 : 0;
+                    int outDy = entryAngleSector == 0 ? 1 : entryAngleSector == 2 ? -1 : 0;
+                    // Clear any stray mountains/rocks/trees choking the Border Gate approach!
+                    map.Objects.RemoveAll(o => o.Z == 0 && o is H4AlignedObject ao && ao.TypeName == "decorative"
+                        && ao.SubTypeName is "mountain" or "rock" or "tree" or "shrub"
+                        && Math.Abs(ao.X - fortGx) <= 2 && Math.Abs(ao.Y - fortGy) <= 2);
+                    for (int step = -1; step <= 2; step++)
+                    {
+                        int ax = fortGx + outDx * step, ay = fortGy + outDy * step;
+                        if (geom.IsInside(ax, ay)) blocked[ax, ay] = false;
+                    }
                     map.Objects.Add(H4ObjectCatalog.CreateBorderGate(fortGx, fortGy, kc, faceRight: fr));
                     for (int gi = -1; gi <= 1; gi++)
                     {
@@ -309,6 +320,15 @@ public sealed partial class H4MapGenerator
             if (geom.IsInsideWithMargin(entryGx, entryGy, 5) && !roadMask[entryGx, entryGy])
             {
                 bool faceRight = entryAngleSector is 1 or 3;
+                // Clear any existing mountains/rocks/trees inside the gate opening & 2-tile approach so gates are NEVER buried in rocks!
+                map.Objects.RemoveAll(o => o.Z == 0 && o is H4AlignedObject ao && ao.TypeName == "decorative"
+                    && ao.SubTypeName is "mountain" or "rock" or "tree" or "shrub"
+                    && Math.Abs(ao.X - entryGx) <= 2 && Math.Abs(ao.Y - entryGy) <= 2);
+                for (int step = -1; step <= 2; step++)
+                {
+                    int ax = entryGx + rayDx * step, ay = entryGy + rayDy * step;
+                    if (geom.IsInside(ax, ay)) blocked[ax, ay] = false;
+                }
                 map.Objects.Add(H4ObjectCatalog.CreateBorderGate(entryGx, entryGy, kc, faceRight));
                 for (int gi = -1; gi <= 1; gi++)
                 {
@@ -321,8 +341,36 @@ public sealed partial class H4MapGenerator
         } // end else (Walled Adventure Vault)
 
         // 3. Place the lore buildings, treasures, artifacts, shrines, banks, or dwellings inside
-        //    with FULL footprint collision checks (so Blacksmith NEVER overlaps Mercenary Camp!)
-        (int Dx, int Dy)[] slots = [(0, 0), (-3, -3), (3, -3), (-3, 3), (3, 3), (0, -4)];
+        //    with FULL footprint collision checks + interior fallback search so walled vaults are NEVER empty!
+        int spread = r >= 8 ? 4 : 3;
+        (int Dx, int Dy)[] slots = [(0, 0), (-spread, -2), (spread, -2), (-spread, 2), (spread, 2), (0, -spread), (0, spread)];
+        bool TryPickInteriorRect(int prefX, int prefY, int w, int h, int pad, out (int X, int Y) pos)
+        {
+            if (IsRectFree(geom, occupied, blocked, roadMask, null, prefX, prefY, w, h, pad: pad))
+            {
+                pos = (prefX, prefY);
+                return true;
+            }
+            // Fallback: scan interior clearing cells within ShapeNormDist <= 0.78!
+            for (int tryPad = pad; tryPad >= 0; tryPad--)
+            {
+                for (int rad = 1; rad <= Math.Max(3, r - 2); rad++)
+                for (int dy = -rad; dy <= rad; dy++)
+                for (int dx = -rad; dx <= rad; dx++)
+                {
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != rad) continue;
+                    if (ShapeNormDist(dx, dy) > 0.78) continue;
+                    int tx = cx + dx, ty = cy + dy;
+                    if (IsRectFree(geom, occupied, blocked, roadMask, null, tx, ty, w, h, pad: tryPad))
+                    {
+                        pos = (tx, ty);
+                        return true;
+                    }
+                }
+            }
+            pos = default;
+            return false;
+        }
         int slotIdx = 0;
         (int X, int Y)? primaryLootPos = null;
         foreach (string tag in spec.BuildingTags)
@@ -338,7 +386,8 @@ public sealed partial class H4MapGenerator
                 case "shrine3":
                 case "shrine4":
                 case "shrine5":
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 2, 2, pad: 1)) continue;
+                    if (!TryPickInteriorRect(bx, by, 2, 2, pad: 1, out var shP)) continue;
+                    bx = shP.X; by = shP.Y;
                     int slvl = tag[^1] - '0';
                     map.Objects.Add(H4ObjectCatalog.CreateShrine(spec.GroundBrush, slvl, rng, bx, by, z: 0));
                     MarkRect(blocked, size, bx, by, bx + 1, by + 1);
@@ -346,14 +395,16 @@ public sealed partial class H4MapGenerator
                     break;
                 case "conservatory":
                     if (!IsLandmarkEnabled(enabledBuildings, "Outdoor Mage Guilds")) continue;
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 2, 2, pad: 1)) continue;
+                    if (!TryPickInteriorRect(bx, by, 2, 2, pad: 1, out var coP)) continue;
+                    bx = coP.X; by = coP.Y;
                     map.Objects.Add(H4ObjectCatalog.CreateConservatory(spec.GroundBrush, rng, bx, by, z: 0));
                     MarkRect(blocked, size, bx, by, bx + 1, by + 1);
                     MarkRect(occupied, size, bx - 1, by - 1, bx + 2, by + 2);
                     break;
                 case "beastmaster":
                     if (!IsLandmarkEnabled(enabledBuildings, "Skill Schools")) continue;
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 2, 2, pad: 1)) continue;
+                    if (!TryPickInteriorRect(bx, by, 2, 2, pad: 1, out var bmP)) continue;
+                    bx = bmP.X; by = bmP.Y;
                     byte[] bmMask = experimentalSchoolSkills
                         ? [0x00, 0x0F, 0xFE, 0x1F, 0x00, 0x00]
                         : [0x00, 0x0F, 0x00, 0x00, 0x00, 0x00];
@@ -362,22 +413,25 @@ public sealed partial class H4MapGenerator
                     MarkRect(occupied, size, bx - 1, by - 1, bx + 2, by + 2);
                     break;
                 case "abandoned_mine":
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 2, pad: 1)) continue;
+                    if (!TryPickInteriorRect(bx, by, 3, 2, pad: 1, out var amP)) continue;
+                    bx = amP.X; by = amP.Y;
                     map.Objects.Add(H4ObjectCatalog.CreateAbandonedMine(rng, bx, by, z: 0));
                     MarkRect(blocked, size, bx, by, bx + 2, by + 1);
                     MarkRect(occupied, size, bx - 1, by - 1, bx + 3, by + 2);
                     break;
                 case "vein":
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 2, pad: 1)) continue;
+                    if (!TryPickInteriorRect(bx, by, 3, 2, pad: 1, out var vnP)) continue;
+                    bx = vnP.X; by = vnP.Y;
                     map.Objects.Add(H4ObjectCatalog.CreateResourceVein(rng, bx, by, z: 0));
                     MarkRect(blocked, size, bx, by, bx + 2, by + 1);
                     MarkRect(occupied, size, bx - 1, by - 1, bx + 3, by + 2);
                     break;
                 case "dwelling3":
                 case "dwelling4":
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 3, pad: 1)) continue;
-                    int dlvl = tag[^1] - '0';
                     if (!H4ObjectCatalog.HasAllowedDwelling(enabledBuildings)) continue;
+                    if (!TryPickInteriorRect(bx, by, 3, 3, pad: 1, out var dwP)) continue;
+                    bx = dwP.X; by = dwP.Y;
+                    int dlvl = tag[^1] - '0';
                     map.Objects.Add(H4ObjectCatalog.CreateBiomeDwelling(spec.GroundBrush, spec.Category, Math.Max(2, dlvl - 1), dlvl, rng, bx, by, z: 0, enabledBuildings: enabledBuildings));
                     MarkRect(blocked, size, bx, by, bx + 2, by + 2);
                     MarkRect(occupied, size, bx - 1, by - 1, bx + 3, by + 3);
@@ -393,7 +447,8 @@ public sealed partial class H4MapGenerator
                     int bwSum = weightedBanks.Sum(b => b.Weight);
                     if (bwSum <= 0) continue;
                     var bankBp = PickWeighted(weightedBanks, bwSum, rng);
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, bankBp.Width, bankBp.Height, pad: 1)) continue;
+                    if (!TryPickInteriorRect(bx, by, bankBp.Width, bankBp.Height, pad: 1, out var bkP)) continue;
+                    bx = bkP.X; by = bkP.Y;
                     map.Objects.Add(H4ObjectCatalog.Instantiate(bankBp, bx, by));
                     MarkRect(blocked, size, bx, by, bx + bankBp.Width - 1, by + bankBp.Height - 1);
                     MarkRect(occupied, size, bx - 1, by - 1, bx + bankBp.Width, by + bankBp.Height);
@@ -401,9 +456,10 @@ public sealed partial class H4MapGenerator
                 }
                 case "mine_rare":
                 {
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 3, 2, pad: 1)) continue;
                     var allowedMines = H4ObjectCatalog.RareMines.Where(m => IsMineEnabled(enabledBuildings, m)).ToArray();
                     if (allowedMines.Length == 0) continue;
+                    if (!TryPickInteriorRect(bx, by, 3, 2, pad: 1, out var mnP)) continue;
+                    bx = mnP.X; by = mnP.Y;
                     var mbp = allowedMines[rng.Next(allowedMines.Length)];
                     PlaceMine(map, blocked, occupied, size, mbp, bx, by, out _);
                     break;
@@ -449,7 +505,8 @@ public sealed partial class H4MapGenerator
                     };
                     if (enabledBuildings != null && !enabledBuildings.Contains(match)) continue;
                     var pu = H4ObjectCatalog.PowerUpBuildings.FirstOrDefault(p => p.Name == match) ?? H4ObjectCatalog.LearningStone;
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, pu.Width, pu.Height, pad: 1)) continue;
+                    if (!TryPickInteriorRect(bx, by, pu.Width, pu.Height, pad: 1, out var puP)) continue;
+                    bx = puP.X; by = puP.Y;
                     map.Objects.Add(H4ObjectCatalog.Instantiate(pu, bx, by));
                     MarkRect(blocked, size, bx, by, bx + pu.Width - 1, by + pu.Height - 1);
                     MarkRect(occupied, size, bx - 1, by - 1, bx + pu.Width, by + pu.Height);
@@ -457,7 +514,8 @@ public sealed partial class H4MapGenerator
                 }
                 default:
                 {
-                    if (!IsRectFree(geom, occupied, blocked, roadMask, null, bx, by, 1, 1, pad: 0)) continue;
+                    if (!TryPickInteriorRect(bx, by, 1, 1, pad: 0, out var ltP)) continue;
+                    bx = ltP.X; by = ltP.Y;
                     if (tag is "artifact_major" or "artifact_minor" && artifactMult > 0.001)
                     {
                         // Strictly respect distance-scaled [minArtTier..maxArtTier] so Relics never drop next to starting towns!
