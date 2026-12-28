@@ -105,7 +105,8 @@ public sealed record RmgGenerationOptions(
     CustomAllianceConfig? Alliances = null,
     bool EnableBossHeroes = true,
     bool EnableWorldWeeks = true,
-    UndergroundTuningOptions? Underground = null
+    UndergroundTuningOptions? Underground = null,
+    string? GeneratorVersion = null
 );
 
 public sealed record PlacedMicroBiomeInfo(
@@ -238,7 +239,9 @@ public sealed partial class H4MapGenerator
         }
         string flagsLine = (isRuDesc ? "Флаги: " : "Flags: ") + (descFlags.Count > 0 ? string.Join(", ", descFlags) : (isRuDesc ? "базовые" : "default")) + ".";
 
-        map.Description = H4Localization.MapDescription(opts.Language, opts.Profile.ToString(), tpl.Name, tpl.Geography.ToString(), antiSteal, opts.Seed)
+        map.Description = H4Localization.MapDescription(
+                opts.Language, opts.Profile.ToString(), tpl.Name, tpl.Geography.ToString(), antiSteal, opts.Seed,
+                generatorVersion: opts.GeneratorVersion, createdAt: DateTime.Now)
             + "\n" + slidersLine + "\n" + flagsLine;
         map.MapSeedOrId = (uint)opts.Seed;
         map.IntendedForMultiplayer = tpl.PlayerCount >= 2;

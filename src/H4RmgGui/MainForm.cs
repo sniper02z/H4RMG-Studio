@@ -12,7 +12,7 @@ namespace H4RmgGui;
 /// </summary>
 public sealed class MainForm : Form
 {
-    public const string AppVersion = "v1.25.2";
+    public const string AppVersion = "v1.25.3";
     private readonly ComboBox _cmbLanguage;
     private readonly ComboBox _cmbProfile;
     private readonly TextBox _txtDataDir;
@@ -42,6 +42,9 @@ public sealed class MainForm : Form
 
     private readonly List<(Control Ctrl, string Ru, string En)> _i18nControls = new();
     private string _lastAutoTitle = "";
+    private string _lastGeneratedTemplateName = "";
+    private string _lastGeneratedTeamTag = "";
+    private int _lastGeneratedSeed;
     private readonly FineTuningState _tuning = new();
     private readonly ScriptsState _scripts = new();
     private readonly AlliancesState _alliances = new();
@@ -865,9 +868,16 @@ public sealed class MainForm : Form
         clone.HasUnderground = _tuning.HasUnderground;
         clone.EnablePortals = _tuning.EnablePortals;
         clone.AntiStealGuards = _tuning.AntiStealGuards;
-        if (!string.IsNullOrWhiteSpace(_txtTitle.Text))
-            clone.Name = _txtTitle.Text.Trim();
         return clone;
+    }
+
+    private string ResolveMapTitle(string templateName, string teamTag, int seed)
+    {
+        string raw = _txtTitle.Text.Trim();
+        // If user entered a custom title (different from auto-filled template name), use it verbatim!
+        if (!string.IsNullOrWhiteSpace(raw) && !string.Equals(raw, _lastAutoTitle, StringComparison.Ordinal))
+            return raw;
+        return $"{templateName}{teamTag} #{seed}";
     }
 
     private void GeneratePreview()
@@ -891,7 +901,10 @@ public sealed class MainForm : Form
             int seed = (int)_numSeed.Value;
             string allianceSummary = _alliances.FormatSummary(tpl.PlayerCount, SelectedLanguage == H4Language.English);
             string teamTag = allianceSummary.Contains("FFA", StringComparison.OrdinalIgnoreCase) ? "" : $" [{allianceSummary}]";
-            string title = $"{tpl.Name}{teamTag} #{seed}";
+            _lastGeneratedTemplateName = tpl.Name;
+            _lastGeneratedTeamTag = teamTag;
+            _lastGeneratedSeed = seed;
+            string title = ResolveMapTitle(tpl.Name, teamTag, seed);
 
             var gen = new H4MapGenerator(_cachedDb);
             _lastResult = gen.Generate(new RmgGenerationOptions(
@@ -932,7 +945,8 @@ public sealed class MainForm : Form
                 Alliances: _alliances.ToConfig(),
                 EnableBossHeroes: _tuning.EnableBossHeroes,
                 EnableWorldWeeks: _scripts.EnableWorldWeeks,
-                Underground: _tuning.ToUndergroundTuning()
+                Underground: _tuning.ToUndergroundTuning(),
+                GeneratorVersion: AppVersion
             ));
 
             bool hasUg = _lastResult.Map.Layers.Count >= 2;
@@ -990,6 +1004,12 @@ public sealed class MainForm : Form
         if (_lastResult == null) return;
         string outDir = _txtOutDir.Text.Trim();
         Directory.CreateDirectory(outDir);
+
+        // Apply latest user-edited Title from _txtTitle right before saving (works even if edited AFTER preview!)
+        _lastResult.Map.Title = ResolveMapTitle(
+            string.IsNullOrEmpty(_lastGeneratedTemplateName) ? _lastAutoTitle : _lastGeneratedTemplateName,
+            _lastGeneratedTeamTag,
+            _lastGeneratedSeed > 0 ? _lastGeneratedSeed : _lastResult.Seed);
 
         string safeName = ToAsciiFileName(_lastResult.Map.Title);
         string fullPath = Path.Combine(outDir, $"{safeName}.h4c");
