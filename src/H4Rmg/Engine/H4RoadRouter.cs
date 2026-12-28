@@ -67,6 +67,14 @@ public static class H4RoadRouter
                 // Allow stepping onto goal even if marked, but NEVER through other impassable objects
                 if ((nx != goal.X || ny != goal.Y) && impassable[nx, ny]) continue;
 
+                // Prevent diagonal corner-cutting between two impassable walls/mountains/lakes!
+                if (dx != 0 && dy != 0)
+                {
+                    bool sideA = !geom.IsInside(cur.X + dx, cur.Y) || impassable[cur.X + dx, cur.Y] || IsLakeOrSea(cur.X + dx, cur.Y);
+                    bool sideB = !geom.IsInside(cur.X, cur.Y + dy) || impassable[cur.X, cur.Y + dy] || IsLakeOrSea(cur.X, cur.Y + dy);
+                    if (sideA && sideB) continue;
+                }
+
                 // Prefer clean 4-way steps, hug elevation contours (stay on same height level!),
                 // and add subtle organic terrain resistance so roads curve naturally instead of ruler-straight lines
                 double step = (dx != 0 && dy != 0) ? 1.45 : 1.0;

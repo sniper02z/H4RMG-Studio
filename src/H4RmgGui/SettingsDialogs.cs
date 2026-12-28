@@ -792,6 +792,27 @@ public sealed class AlliancesState
     public int[] TeamIds { get; set; } = [1, 2, 3, 4, 5, 6]; // Default FFA
     public bool[] CanBeHuman { get; set; } = [true, true, true, true, true, true];
 
+    /// <summary>
+    /// Ensures the active playerCount slice always has at least 2 distinct teams
+    /// and at least 1 Human-playable slot (prevents instant-win or all-AI maps when
+    /// switching player count after editing alliances).
+    /// </summary>
+    public void EnsureValid(int playerCount)
+    {
+        int n = Math.Clamp(playerCount, 2, 6);
+        bool anyHuman = false;
+        var distinctTeams = new HashSet<int>();
+        for (int i = 0; i < n; i++)
+        {
+            if (TeamIds[i] < 1 || TeamIds[i] > 6) TeamIds[i] = i + 1;
+            distinctTeams.Add(TeamIds[i]);
+            if (CanBeHuman[i]) anyHuman = true;
+        }
+        if (!anyHuman) CanBeHuman[0] = true;
+        if (distinctTeams.Count < 2)
+            TeamIds[n - 1] = TeamIds[0] == 1 ? 2 : 1;
+    }
+
     public CustomAllianceConfig ToConfig() => new((int[])TeamIds.Clone(), (bool[])CanBeHuman.Clone());
 
     public string FormatSummary(int playerCount, bool en)
@@ -980,17 +1001,43 @@ public sealed class AlliancesDialog : Form
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(46, 152, 82),
             ForeColor = Color.White,
-            Font = new Font(Font.FontFamily, 10f, FontStyle.Bold),
-            DialogResult = DialogResult.OK
+            Font = new Font(Font.FontFamily, 10f, FontStyle.Bold)
         };
         btnOk.FlatAppearance.BorderSize = 0;
         btnOk.Click += (_, _) =>
         {
+            var distinctTeams = new HashSet<int>();
+            bool anyHuman = false;
+            for (int i = 0; i < n; i++)
+            {
+                distinctTeams.Add(teamCombos[i].SelectedIndex + 1);
+                if (ctrlCombos[i].SelectedIndex == 0) anyHuman = true;
+            }
+            if (distinctTeams.Count < 2)
+            {
+                MessageBox.Show(this,
+                    en ? "At least 2 different teams are required, otherwise the map ends in instant victory on Day 1."
+                       : "Нужно минимум 2 разные команды — иначе карта завершится мгновенной победой в 1-й день.",
+                    en ? "Invalid Alliances" : "Некорректные союзы",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!anyHuman)
+            {
+                MessageBox.Show(this,
+                    en ? "At least 1 player must allow Human control ('Human or AI'), otherwise the map cannot be started by a player."
+                       : "Хотя бы один игрок должен допускать управление человеком («Человек или ИИ»), иначе карту нельзя запустить.",
+                    en ? "Invalid Player Control" : "Нет игрока-человека",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             for (int i = 0; i < n; i++)
             {
                 state.TeamIds[i] = teamCombos[i].SelectedIndex + 1;
                 state.CanBeHuman[i] = ctrlCombos[i].SelectedIndex == 0;
             }
+            DialogResult = DialogResult.OK;
+            Close();
         };
 
         var btnCancel = new Button
@@ -1082,8 +1129,8 @@ public sealed class ScriptsDialog : Form
         var chkAiRes = new CheckBox
         {
             Text = en
-                ? "Weekly AI Resources (Day 15: +2500 Gold, +3 Wood/Ore; Month 2: +5000 Gold & +2 Rare)"
-                : "Еженедельные ресурсы для ИИ (с 15 дня: +2500 зол., +3 дер./руды; со 2-го мес.: +5000 зол. и +2 редких)",
+                ? "Weekly AI Resources (Day 15: +2500 Gold, +3 Wood/Ore; Month 2: +6500 Gold, +7 Wood/Ore & +2 Rare)"
+                : "Еженедельные ресурсы для ИИ (с 15 дня: +2500 зол., +3 дер./руды; со 2-го мес.: +6500 зол., +7 дер./руды и +2 редких)",
             AutoSize = true,
             Checked = state.EnableAiWeeklyResources,
             ForeColor = Color.FromArgb(235, 242, 250),

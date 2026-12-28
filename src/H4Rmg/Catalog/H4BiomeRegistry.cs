@@ -147,9 +147,9 @@ public static class H4BiomeRegistry
     {
         var pool = GetPool(kind);
         if (pool.Length == 0) pool = H4DecorCatalog.GrassTrees;
-        // Filter snow vs non-snow variants inside mixed pools (Farms, Logs, Stumps, Dunes)
-        // so winter crops/logs/stumps/snow-dunes NEVER spawn on Dry Grass, Meadow, or Desert!
-        if (kind is BiomeDecorKind.Farms or BiomeDecorKind.Logs or BiomeDecorKind.Stumps or BiomeDecorKind.Dunes)
+        // Filter snow vs non-snow variants inside mixed pools (Farms, Logs, Stumps, Dunes, SwampReeds)
+        // so winter crops/logs/stumps/snow-dunes/snow-reeds NEVER spawn on Dry Grass, Meadow, Swamp, or Desert!
+        if (kind is BiomeDecorKind.Farms or BiomeDecorKind.Logs or BiomeDecorKind.Stumps or BiomeDecorKind.Dunes or BiomeDecorKind.SwampReeds)
         {
             bool isSnow = terrain is H4Terrain.Snow or H4Terrain.Ice;
             var filtered = pool.Where(p =>

@@ -194,8 +194,10 @@ public sealed partial class H4MapGenerator
             _                                => isRuDesc ? "Авто-сюрприз" : "Auto-Surprise"
         };
         var descFlags = new List<string>();
+        bool hasMandatoryPortalArenaDesc = !(tpl.Geography is GeographyMode.FourIslands or GeographyMode.Archipelago)
+            && !tpl.Connections.Any(c => !c.IsPortal) && tpl.Connections.Any(c => c.IsPortal);
         if (tpl.HasUnderground) descFlags.Add(isRuDesc ? $"Подземелье ({ugStyleTag})" : $"Underground ({ugStyleTag})");
-        if (tpl.EnablePortals) descFlags.Add(isRuDesc ? "Порталы" : "Portals");
+        if (tpl.EnablePortals || hasMandatoryPortalArenaDesc) descFlags.Add(isRuDesc ? "Порталы" : "Portals");
         if (opts.RandomizeBiomesAndLayout) descFlags.Add(isRuDesc ? "Рандом биомов" : "Random Biomes");
         if (opts.BiomeMatchedTowns) descFlags.Add(isRuDesc ? "Родные города" : "Biome Towns");
         if (antiSteal) descFlags.Add(isRuDesc ? "Антивор" : "Anti-Steal");
@@ -211,7 +213,8 @@ public sealed partial class H4MapGenerator
         if (opts.EnableWorldWeeks) descFlags.Add(isRuDesc ? "Мировые недели" : "World Weeks");
         if (opts.EnableAiBoostScripts) descFlags.Add(isRuDesc ? "ИИ-буст" : "AI Boost");
         if (opts.EnableArtifactBuyerShop) descFlags.Add(isRuDesc ? "Скупщик" : "Art Shop");
-        if (opts.EnableRandomEvents) descFlags.Add(isRuDesc ? $"RPG-события ({vcTag})" : $"RPG Events ({vcTag})");
+        if (opts.EnableRandomEvents) descFlags.Add(isRuDesc ? "RPG-события" : "RPG Events");
+        if (opts.VictoryMode != DynamicVictoryMode.ClassicOnly) descFlags.Add(isRuDesc ? $"Победа: {vcTag}" : $"Victory: {vcTag}");
 
         int pTr = (int)Math.Round(opts.TreasureMultiplier * 100);
         int pAr = (int)Math.Round(opts.ArtifactMultiplier * 100);
@@ -379,7 +382,7 @@ public sealed partial class H4MapGenerator
             if (flipY) ny = -ny;
             double rx = nx * cosRot - ny * sinRot;
             double ry = nx * sinRot + ny * cosRot;
-            if (opts.RandomizeBiomesAndLayout && z.Type != ZoneType.Treasure)
+            if (opts.RandomizeBiomesAndLayout && z.Type != ZoneType.Treasure && !(balance.EnforceBalance && z.Type == ZoneType.PlayerStart))
             {
                 rx += (rng.NextDouble() - 0.5) * 0.09;
                 ry += (rng.NextDouble() - 0.5) * 0.09;
@@ -394,11 +397,11 @@ public sealed partial class H4MapGenerator
 
             var pickedBiome = opts.RandomizeBiomesAndLayout
                 ? shuffledBiomes[biomeIdx++ % shuffledBiomes.Length]
-                : H4BiomeRegistry.BaseBiomes.FirstOrDefault(b => b.PrimaryTerrain == z.Terrain) ?? shuffledBiomes[biomeIdx++ % shuffledBiomes.Length];
+                : activeBaseBiomes.FirstOrDefault(b => b.PrimaryTerrain == z.Terrain) ?? shuffledBiomes[biomeIdx++ % shuffledBiomes.Length];
 
             zoneBiomes[z.Id] = pickedBiome;
             zoneTerrains[z.Id] = pickedBiome.PrimaryTerrain;
-            zoneWeights[z.Id] = opts.RandomizeBiomesAndLayout
+            zoneWeights[z.Id] = (opts.RandomizeBiomesAndLayout && !(balance.EnforceBalance && z.Type == ZoneType.PlayerStart))
                 ? z.Weight * (0.85 + rng.NextDouble() * 0.30)
                 : z.Weight;
         }
@@ -479,19 +482,19 @@ public sealed partial class H4MapGenerator
         var isWater = new bool[size, size];
         byte waterElevLevel = 16; // Gentle 6-unit shore step below plain baseline 22 (eliminates tabletop cliff rims on islands!)
 
-        // Organic FBM-warped peninsula/headland around towns near water (replaces rigid circular "balls" with natural coastlines!)
+        // Organic FBM-warped peninsula/headland around 6x6 towns (measured from true castle center tc+2.5!)
         bool IsNearTownOrganic(int x, int y, double baseR)
         {
             double maxR2 = (baseR + 5.0) * (baseR + 5.0);
             foreach (var tc in townCentersForElevation)
             {
-                double dx = x - tc.X, dy = y - tc.Y;
+                double dx = x - (tc.X + 2.5), dy = y - (tc.Y + 2.5);
                 double d2 = dx * dx + dy * dy;
                 if (d2 > maxR2) continue;
-                if (d2 <= 67.24) return true; // Hard 8.2-tile safety core so the 6x6 castle + gate are ALWAYS dry!
+                if (d2 <= 81.0) return true; // Hard 9.0-tile safety core around castle center so 6x6 castle + gate are ALWAYS dry!
                 double warp = (Fbm2D(x * 0.085, y * 0.085, noiseSeed + 7717) - 0.5) * 7.2
                             + (Fbm2D(x * 0.17, y * 0.17, noiseSeed + 9923) - 0.5) * 2.8;
-                double effR = Math.Max(8.2, baseR + warp);
+                double effR = Math.Max(9.0, baseR + warp);
                 if (d2 < effR * effR) return true;
             }
             return false;
@@ -501,7 +504,7 @@ public sealed partial class H4MapGenerator
         {
             // One true organic island completely surrounded by open navigable ocean (never clipped by map borders!)
             double cx0 = size * 0.5, cy0 = size * 0.5;
-            double baseRadius = size * 0.255;
+            double baseRadius = size * 0.295;
             foreach (var (x, y) in geom.EnumerateAllCells())
             {
                 double dx = x - cx0, dy = y - cy0;
@@ -584,7 +587,7 @@ public sealed partial class H4MapGenerator
                 double dist = Math.Sqrt(rx * rx + ry * ry);
                 double warp = (Fbm2D(x * 0.09, y * 0.09, hlNoiseSeed) - 0.5) * lakeR * 0.65
                             + (Fbm2D(x * 0.18, y * 0.18, hlNoiseSeed + 31) - 0.5) * lakeR * 0.28;
-                if (dist <= lakeR + warp)
+                if (dist <= lakeR + warp && !IsNearTownOrganic(x, y, 10.5))
                 {
                     isWater[x, y] = true;
                     blocked[x, y] = true;
@@ -654,8 +657,8 @@ public sealed partial class H4MapGenerator
         {
             // Civilization "Ring / Donut": giant continental ring with inner sea + outer ocean!
             double cx0 = size * 0.5, cy0 = size * 0.5;
-            double innerSeaR = size * 0.135;
-            double outerOceanR = size * 0.285;
+            double innerSeaR = size * 0.130;
+            double outerOceanR = size * 0.345;
             foreach (var (x, y) in geom.EnumerateAllCells())
             {
                 double dx = x - cx0, dy = y - cy0;
@@ -786,6 +789,39 @@ public sealed partial class H4MapGenerator
             }
         }
 
+        // Pre-placement 3-pass coastline smoothing on isWater[,]: eliminates 1-tile water fingers & 1-tile land spikes
+        // BEFORE elevation flattening, water loot, shipyards, boats, and rivers so ZERO boats/docks are ever stranded!
+        for (int iter = 0; iter < 3; iter++)
+        {
+            var flipToLand = new List<(int X, int Y)>();
+            var flipToWater = new List<(int X, int Y)>();
+            foreach (var (cx, cy) in geom.EnumerateAllCells())
+            {
+                int cardWater = 0;
+                foreach (var (dx, dy) in H4GridGeometry.Dirs4)
+                {
+                    int nx = cx + dx, ny = cy + dy;
+                    if (geom.IsInside(nx, ny) && isWater[nx, ny]) cardWater++;
+                }
+                if (isWater[cx, cy] && cardWater <= 1)
+                    flipToLand.Add((cx, cy));
+                else if (!isWater[cx, cy] && !IsNearTownOrganic(cx, cy, 9.5) && cardWater >= 3)
+                    flipToWater.Add((cx, cy));
+            }
+            foreach (var (fx, fy) in flipToLand)
+            {
+                isWater[fx, fy] = false;
+                blocked[fx, fy] = false;
+                occupied[fx, fy] = false;
+            }
+            foreach (var (fx, fy) in flipToWater)
+            {
+                isWater[fx, fy] = true;
+                blocked[fx, fy] = true;
+                occupied[fx, fy] = true;
+            }
+        }
+
         // Paint VARIABLE-WIDTH organic coastal shallows (1..6 tiles deep via multi-frequency shelf noise!)
         // so shoals & lagoons stretch far out in some bays while cliffs drop steeply to WaterDeep in others!
         bool isOceanMap = tpl.Geography is GeographyMode.OneBigIsland or GeographyMode.FourIslands or GeographyMode.TwoContinents
@@ -842,11 +878,9 @@ public sealed partial class H4MapGenerator
             }
         }
 
-        // Apply visible biome-aware micro-relief (rolling sand dunes, knolls, flat swamps!) BEFORE flattening water!
-        H4AutoTiler.ApplyBiomeMicroRelief(layer, geom, tileHeight, isWater, townCentersForElevation, opts.Seed + 911);
-
-        // Explicitly flatten ALL 4 corner vertices of every water/lake tile to strict flat waterElevLevel!
-        H4AutoTiler.FlattenWaterVertices(layer, geom, isWater, waterElevLevel);
+        // Explicitly flatten ALL 4 corner vertices of every water/lake tile BEFORE water objects/rivers!
+        // (ApplyBiomeMicroRelief runs right after rivers so rivers flow over smooth macro-terrain and never hit +-15 bumps!)
+        H4AutoTiler.FlattenWaterVertices(layer, geom, isWater, waterElevLevel, tileHeight);
 
         // Sprinkle verified water loot FIRST (scaled by TreasureMultiplier so decor NEVER crowds out Flotsam/Chests/Shipwrecks!)
         var waterSpawnWeights = RmgSpawnWeights.LoadOrDefault(opts.SpawnWeightsPath);
@@ -1096,20 +1130,34 @@ public sealed partial class H4MapGenerator
             }
         }
 
-        // Place Water Wheels strictly along pure RIVERS (never on lakes/shores!), oriented with the wheel dipping into the river!
+        // Apply visible biome-aware micro-relief AFTER rivers (skipping WaterRiver & towns!) then re-flatten water shores!
+        H4AutoTiler.ApplyBiomeMicroRelief(layer, geom, tileHeight, isWater, townCentersForElevation, opts.Seed + 911);
+        H4AutoTiler.FlattenWaterVertices(layer, geom, isWater, waterElevLevel, tileHeight);
+
+        // Place Water Wheels strictly along pure RIVERS (full 2x2 dry body on riverbank, wheel dipping into river edge!)
         if (IsLandmarkEnabled(opts.EnabledBuildings, "Water Wheel"))
         {
         var riverBanks = new List<(int X, int Y, bool FaceRight)>();
         foreach (var (x, y) in geom.EnumerateAllCells())
         {
-            if (!geom.IsInsideWithMargin(x, y, 7) || isWater[x, y] || blocked[x, y]) continue;
-            var t = geom.GetTile(layer, x, y).Terrain;
-            if (t == H4Terrain.WaterRiver) continue;
+            if (!geom.IsInsideWithMargin(x, y, 7)) continue;
+            // Verify full 2x2 building body [x..x+1] x [y..y+1] is dry, unblocked, unoccupied land!
+            bool bodyDry = true;
+            for (int by = 0; by <= 1 && bodyDry; by++)
+            for (int bx = 0; bx <= 1 && bodyDry; bx++)
+            {
+                int cxw = x + bx, cyw = y + by;
+                if (!geom.IsInside(cxw, cyw) || isWater[cxw, cyw] || blocked[cxw, cyw] || occupied[cxw, cyw])
+                    bodyDry = false;
+                else if (geom.GetTile(layer, cxw, cyw).Terrain is H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep)
+                    bodyDry = false;
+            }
+            if (!bodyDry) continue;
 
             // Reject any spot near a lake or sea (WaterShallow / WaterDeep within radius 4)
             bool nearLake = false;
-            for (int ly = -4; ly <= 4 && !nearLake; ly++)
-            for (int lx = -4; lx <= 4 && !nearLake; lx++)
+            for (int ly = -4; ly <= 5 && !nearLake; ly++)
+            for (int lx = -4; lx <= 5 && !nearLake; lx++)
             {
                 int nx = x + lx, ny = y + ly;
                 if (!geom.IsInside(nx, ny)) continue;
@@ -1119,11 +1167,13 @@ public sealed partial class H4MapGenerator
             }
             if (nearLake) continue;
 
-            // In HoMM4 isometric view:
-            // - "Water Wheel R" has its wheel on the +X (SE) edge -> river must be at (x+1, y)
-            // - "Water Wheel"   has its wheel on the +Y (SW) edge -> river must be at (x, y+1)
-            bool riverPlusX = geom.IsInside(x + 1, y) && geom.GetTile(layer, x + 1, y).Terrain == H4Terrain.WaterRiver;
-            bool riverPlusY = geom.IsInside(x, y + 1) && geom.GetTile(layer, x, y + 1).Terrain == H4Terrain.WaterRiver;
+            // In HoMM4 isometric view (2x2 body [x..x+1] x [y..y+1]):
+            // - "Water Wheel R" dips into the river along its +X edge (x+2, y..y+1)
+            // - "Water Wheel"   dips into the river along its +Y edge (x..x+1, y+2)
+            bool riverPlusX = (geom.IsInside(x + 2, y) && geom.GetTile(layer, x + 2, y).Terrain == H4Terrain.WaterRiver)
+                           || (geom.IsInside(x + 2, y + 1) && geom.GetTile(layer, x + 2, y + 1).Terrain == H4Terrain.WaterRiver);
+            bool riverPlusY = (geom.IsInside(x, y + 2) && geom.GetTile(layer, x, y + 2).Terrain == H4Terrain.WaterRiver)
+                           || (geom.IsInside(x + 1, y + 2) && geom.GetTile(layer, x + 1, y + 2).Terrain == H4Terrain.WaterRiver);
             if (!riverPlusX && !riverPlusY) continue;
 
             if (!townCentersForElevation.Any(tc => (tc.X - x) * (tc.X - x) + (tc.Y - y) * (tc.Y - y) < 100))
@@ -1221,7 +1271,7 @@ public sealed partial class H4MapGenerator
                              : BiomeDecorKind.AnimalsSwamp;
                 }
 
-                map.Objects.Add(H4BiomeRegistry.InstantiateDecor(bankKind, rng, x, y));
+                map.Objects.Add(H4BiomeRegistry.InstantiateDecor(bankKind, rng, x, y, z: 0, terrain: t));
                 occupied[x, y] = true;
                 shoreFxSpots.Add((x, y));
             }
@@ -1511,7 +1561,7 @@ public sealed partial class H4MapGenerator
             // Place coastal Shipyard + Lighthouse on ocean/island maps (inland lakes get smart Boat vs Shipyard below!)
             if (isOceanMap)
             {
-                if (TryFindCoastalShipyardSpot(geom, zoneGrid, isWater, blocked, z.Id, cx, cy, out var shipPos, out var landEntry, out bool shipFaceRight, strictShipyardFootprint: true))
+                if (TryFindCoastalShipyardSpot(geom, layer, zoneGrid, isWater, blocked, z.Id, cx, cy, out var shipPos, out var landEntry, out bool shipFaceRight, strictShipyardFootprint: true))
                 {
                     map.Objects.Add(new H4ShipyardObject
                     {
@@ -1519,14 +1569,22 @@ public sealed partial class H4MapGenerator
                         FaceRight = shipFaceRight,
                         Owner = z.Type == ZoneType.PlayerStart && z.OwnerPlayerIndex is int spIdx ? (H4PlayerColor)spIdx : H4PlayerColor.Neutral
                     });
-                    MarkRect(blocked, size, shipPos.X, shipPos.Y, shipPos.X + 2, shipPos.Y + 2);
+                    if (shipFaceRight)
+                    {
+                        MarkRect(blocked, size, shipPos.X, shipPos.Y, shipPos.X + 2, shipPos.Y + 2);
+                    }
+                    else
+                    {
+                        MarkRect(blocked, size, shipPos.X, shipPos.Y, shipPos.X + 2, shipPos.Y + 1);
+                        blocked[shipPos.X + 1, shipPos.Y + 2] = true;
+                    }
                     MarkRect(occupied, size, shipPos.X - 1, shipPos.Y - 1, shipPos.X + 3, shipPos.Y + 3);
                     blocked[landEntry.X, landEntry.Y] = false;
                     zoneMineEntrances[z.Id].Add((landEntry.X, landEntry.Y, false, 0, 0));
 
                     // Place a coastal Lighthouse nearby for +sea movement (respecting Building Selector!)
                     if (IsLandmarkEnabled(opts.EnabledBuildings, "Lighthouses") &&
-                        TryFindCoastalShipyardSpot(geom, zoneGrid, isWater, occupied, z.Id, shipPos.X + 12, shipPos.Y + 12, out var lhPos, out _, out _, strictShipyardFootprint: false))
+                        TryFindCoastalShipyardSpot(geom, layer, zoneGrid, isWater, occupied, z.Id, shipPos.X + 12, shipPos.Y + 12, out var lhPos, out _, out _, strictShipyardFootprint: false))
                     {
                         map.Objects.Add(new H4LighthouseObject { X = lhPos.X, Y = lhPos.Y, Z = 0, Owner = H4PlayerColor.Neutral });
                         MarkRect(blocked, size, lhPos.X, lhPos.Y, lhPos.X + 1, lhPos.Y + 1);
@@ -1613,8 +1671,24 @@ public sealed partial class H4MapGenerator
                                 Owner = H4PlayerColor.Neutral
                             });
                         }
-                        MarkRect(blocked, size, ntPos.X - 1, ntPos.Y - 1, ntPos.X + 4, ntPos.Y + 4);
-                        MarkRect(occupied, size, ntPos.X - 2, ntPos.Y - 2, ntPos.X + 5, ntPos.Y + 5);
+                        MarkRect(blocked, size, ntPos.X - 1, ntPos.Y - 1, ntPos.X + 6, ntPos.Y + 6);
+                        MarkRect(occupied, size, ntPos.X - 2, ntPos.Y - 2, ntPos.X + 7, ntPos.Y + 7);
+                        int ntGateX = faceRight ? Math.Min(size - 6, ntPos.X + 7) : Math.Min(size - 6, ntPos.X + 2);
+                        int ntGateY = faceRight ? Math.Min(size - 6, ntPos.Y + 2) : Math.Min(size - 6, ntPos.Y + 7);
+                        if (faceRight)
+                        {
+                            for (int gy = ntPos.Y + 2; gy <= ntPos.Y + 3; gy++)
+                            for (int gx = ntPos.X + 6; gx <= ntPos.X + 7; gx++)
+                                if (geom.IsInside(gx, gy)) { blocked[gx, gy] = false; geom.GetTile(layer, gx, gy).Road = H4Road.Dirt; roadMask[gx, gy] = true; }
+                        }
+                        else
+                        {
+                            for (int gx = ntPos.X + 2; gx <= ntPos.X + 3; gx++)
+                            for (int gy = ntPos.Y + 6; gy <= ntPos.Y + 7; gy++)
+                                if (geom.IsInside(gx, gy)) { blocked[gx, gy] = false; geom.GetTile(layer, gx, gy).Road = H4Road.Dirt; roadMask[gx, gy] = true; }
+                        }
+                        townCentersForElevation.Add(ntPos);
+                        zoneMineEntrances[z.Id].Add((ntGateX, ntGateY, false, 0, 0));
                         neutralTownsPlaced++;
                     }
                 }
@@ -1674,8 +1748,24 @@ public sealed partial class H4MapGenerator
                             Owner = H4PlayerColor.Neutral
                         });
                     }
-                    MarkRect(blocked, size, ntPos.X - 1, ntPos.Y - 1, ntPos.X + 4, ntPos.Y + 4);
-                    MarkRect(occupied, size, ntPos.X - 2, ntPos.Y - 2, ntPos.X + 5, ntPos.Y + 5);
+                    MarkRect(blocked, size, ntPos.X - 1, ntPos.Y - 1, ntPos.X + 6, ntPos.Y + 6);
+                    MarkRect(occupied, size, ntPos.X - 2, ntPos.Y - 2, ntPos.X + 7, ntPos.Y + 7);
+                    int ntGateX = faceRight ? Math.Min(size - 6, ntPos.X + 7) : Math.Min(size - 6, ntPos.X + 2);
+                    int ntGateY = faceRight ? Math.Min(size - 6, ntPos.Y + 2) : Math.Min(size - 6, ntPos.Y + 7);
+                    if (faceRight)
+                    {
+                        for (int gy = ntPos.Y + 2; gy <= ntPos.Y + 3; gy++)
+                        for (int gx = ntPos.X + 6; gx <= ntPos.X + 7; gx++)
+                            if (geom.IsInside(gx, gy)) { blocked[gx, gy] = false; geom.GetTile(layer, gx, gy).Road = H4Road.Dirt; roadMask[gx, gy] = true; }
+                    }
+                    else
+                    {
+                        for (int gx = ntPos.X + 2; gx <= ntPos.X + 3; gx++)
+                        for (int gy = ntPos.Y + 6; gy <= ntPos.Y + 7; gy++)
+                            if (geom.IsInside(gx, gy)) { blocked[gx, gy] = false; geom.GetTile(layer, gx, gy).Road = H4Road.Dirt; roadMask[gx, gy] = true; }
+                    }
+                    townCentersForElevation.Add(ntPos);
+                    zoneMineEntrances[tz.Id].Add((ntGateX, ntGateY, false, 0, 0));
                     neutralTownsPlaced++;
                 }
             }
@@ -1690,8 +1780,8 @@ public sealed partial class H4MapGenerator
                 var za = tpl.Zones[zi];
                 var zb = tpl.Zones[zi + 1];
                 if (!townGates.TryGetValue(za.Id, out var ga) || !townGates.TryGetValue(zb.Id, out var gb)) continue;
-                if (TryFindCoastalShipyardSpot(geom, zoneGrid, isWater, occupied, za.Id, ga.X - 10, ga.Y + 10, out var fa, out _, out _, strictShipyardFootprint: false) &&
-                    TryFindCoastalShipyardSpot(geom, zoneGrid, isWater, occupied, zb.Id, gb.X - 10, gb.Y + 10, out var fb, out _, out _, strictShipyardFootprint: false))
+                if (TryFindCoastalShipyardSpot(geom, layer, zoneGrid, isWater, occupied, za.Id, ga.X - 10, ga.Y + 10, out var fa, out _, out _, strictShipyardFootprint: false) &&
+                    TryFindCoastalShipyardSpot(geom, layer, zoneGrid, isWater, occupied, zb.Id, gb.X - 10, gb.Y + 10, out var fb, out _, out _, strictShipyardFootprint: false))
                 {
                     map.Objects.Add(H4ObjectCatalog.CreateFerry(fa.X, fa.Y, ferryCh));
                     map.Objects.Add(H4ObjectCatalog.CreateFerry(fb.X, fb.Y, ferryCh));
@@ -1704,13 +1794,14 @@ public sealed partial class H4MapGenerator
 
         // For inland/highland lakes: large rich lakes get a Shipyard; smaller puddles with a few logs get a ready Boat on shallow water!
         if (!isOceanMap && waterLootPlaced.Count > 0)
-            PlaceLakeShipyardsOrBoats(map, layer, geom, isWater, blocked, occupied, waterLootPlaced, z: 0);
+            PlaceLakeShipyardsOrBoats(map, layer, geom, isWater, blocked, occupied, waterLootPlaced, z: 0, rng: rng);
 
-        // 6. Route Main Cobble Highways between connected zone Town Gates using A* (avoiding ALL structures!)
+        // 6. Route Main Cobble Highways & Frontier Passes between connected zone Town Gates using A* (avoiding ALL structures!)
         int roadsPlaced = 0;
         int guardsPlaced = 0;
         var passCells = new HashSet<(int X, int Y)>();
-        var bridgeSpots = new HashSet<(int X, int Y)>();
+        var bridgeSpots = new HashSet<(int X, int Y)>();     // 3x3 keepout to prevent parallel bridges & nearby decor
+        var bridgeWalkable = new HashSet<(int X, int Y)>();  // EXACT bridge & ramp cells (for road overlays & Pass 5 BFS!)
 
         bool AreAllies(int zoneIdA, int zoneIdB)
         {
@@ -1723,21 +1814,77 @@ public sealed partial class H4MapGenerator
             return map.Teams.Any(mask => (mask & bitA) != 0 && (mask & bitB) != 0);
         }
 
+        // Helper: if high MountainDensity (300-500%) blocked a hill ridge before Step 6, retry A* ignoring decorative mountains
+        // and clear any hill mountains directly on the rescued pass!
+        List<(int X, int Y)>? FindRoadPathWithMountainFallback((int X, int Y) start, (int X, int Y) goal)
+        {
+            var p = H4RoadRouter.FindRoadPath(geom, blocked, roadMask, start, goal, tileHeight, layer);
+            if (p != null) return p;
+
+            // Build structural-only impassable grid (water + non-decorative structures, ignoring hill mountains)
+            var structBlocked = new bool[size, size];
+            foreach (var (sx, sy) in geom.EnumerateAllCells())
+                if (isWater[sx, sy]) structBlocked[sx, sy] = true;
+            foreach (var o in map.Objects)
+            {
+                if (o.Z != 0 || (o is H4AlignedObject ao && ao.TypeName == "decorative")) continue;
+                switch (o)
+                {
+                    case H4TownObject or H4RandomTownObject:
+                        MarkRect(structBlocked, size, o.X - 1, o.Y - 1, o.X + 6, o.Y + 6);
+                        break;
+                    case H4MineObject or H4AbandonedMineObject:
+                        MarkRect(structBlocked, size, o.X, o.Y, o.X + 2, o.Y + 2);
+                        break;
+                    case H4ShipyardObject:
+                        MarkRect(structBlocked, size, o.X, o.Y, o.X + 2, o.Y + 2);
+                        break;
+                    case H4LighthouseObject or H4WeeklyGeneratorObject:
+                        MarkRect(structBlocked, size, o.X, o.Y, o.X + 1, o.Y + 1);
+                        break;
+                }
+            }
+            structBlocked[start.X, start.Y] = false;
+            structBlocked[goal.X, goal.Y] = false;
+
+            p = H4RoadRouter.FindRoadPath(geom, structBlocked, roadMask, start, goal, tileHeight, layer);
+            if (p != null)
+            {
+                var pathHalo = new HashSet<(int X, int Y)>();
+                foreach (var (px, py) in p)
+                {
+                    for (int dy = -2; dy <= 2; dy++)
+                    for (int dx = -2; dx <= 2; dx++)
+                    {
+                        int nx = px + dx, ny = py + dy;
+                        if (geom.IsInside(nx, ny) && !structBlocked[nx, ny])
+                        {
+                            pathHalo.Add((nx, ny));
+                            blocked[nx, ny] = false;
+                        }
+                    }
+                }
+                map.Objects.RemoveAll(o => o.Z == 0 && o is H4AlignedObject ao && ao.TypeName == "decorative" && pathHalo.Contains((ao.X, ao.Y)));
+            }
+            return p;
+        }
+
         foreach (var conn in tpl.Connections)
         {
             if (conn.IsPortal) continue; // handled by Portal Network in step 9b!
-            // Never lay a direct highway between hostile PlayerStart zones — enemies must fight via Center/Neutrals!
-            if (!AreAllies(conn.FromZoneId, conn.ToZoneId)) continue;
             var start = townGates[conn.FromZoneId];
             var goal = townGates[conn.ToZoneId];
 
-            var path = H4RoadRouter.FindRoadPath(geom, blocked, roadMask, start, goal, tileHeight, layer);
+            var path = FindRoadPathWithMountainFallback(start, goal);
             if (path == null) continue;
 
-            // Only pave full inter-zone highways for Ally/Expansion connections; keep wild frontier paths unpaved!
+            // Pave full Cobble highways for Ally / Neutral expansion connections;
+            // keep hostile PlayerStart<->PlayerStart and PlayerStart<->Treasure passes as wild guarded frontier passes
+            // (STILL carving border passes, placing bridges over rivers, and marking roadMask so passes are NEVER sealed!)
             var zA = zoneById[conn.FromZoneId];
             var zB = zoneById[conn.ToZoneId];
-            bool paveInterZoneRoad = conn.HasRoad && (
+            bool areAllies = AreAllies(conn.FromZoneId, conn.ToZoneId);
+            bool paveInterZoneRoad = conn.HasRoad && areAllies && (
                 (zA.Type == ZoneType.PlayerStart && zB.Type == ZoneType.PlayerStart) || // Ally road
                 zA.Type == ZoneType.Neutral || zB.Type == ZoneType.Neutral);            // Nearby expansion road
 
@@ -1748,45 +1895,49 @@ public sealed partial class H4MapGenerator
             for (int pi = 0; pi < path.Count; pi++)
             {
                 var (px, py) = path[pi];
-                for (int dy = -2; dy <= 2; dy++)
-                for (int dx = -2; dx <= 2; dx++)
+                // Carve 3x3 pass opening (dx, dy in -1..+1) so a single border guard's 3x3 ZoC genuinely blocks the pass!
+                for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
                 {
                     int bx = px + dx, by = py + dy;
                     if (!geom.IsInside(bx, by)) continue;
-                    if (isBorder[bx, by] && guardSpot == null && dx == 0 && dy == 0)
+                    if (isBorder[bx, by] && guardSpot == null && dx == 0 && dy == 0
+                        && geom.GetTile(layer, bx, by).Terrain != H4Terrain.WaterRiver)
                         guardSpot = (bx, by);
                     isBorder[bx, by] = false;
                     passCells.Add((bx, by));
                 }
 
-                if (paveInterZoneRoad)
+                var tile = geom.GetTile(layer, px, py);
+                // Always bridge rivers along EVERY inter-zone path (including PlayerStart <-> Treasure & Frontier passes!)
+                if (tile.Terrain == H4Terrain.WaterRiver)
                 {
-                    var tile = geom.GetTile(layer, px, py);
-                    if (tile.Terrain == H4Terrain.WaterRiver)
-                    {
-                        if (currentRiverRun.Count == 0 && pi > 0)
-                            riverRunAlongX = path[pi - 1].X != px;
-                        currentRiverRun.Add((px, py));
-                    }
-                    else if (currentRiverRun.Count > 0)
-                    {
-                        (int X, int Y)? entryLand = (pi - currentRiverRun.Count - 1) >= 0 ? path[pi - currentRiverRun.Count - 1] : null;
-                        H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, currentRiverRun, riverRunAlongX, bridgeSpots, occupied, roadMask, H4Road.Cobble, entryLand, (px, py), blocked);
-                        currentRiverRun.Clear();
-                    }
+                    if (currentRiverRun.Count == 0 && pi > 0)
+                        riverRunAlongX = path[pi - 1].X != px;
+                    currentRiverRun.Add((px, py));
+                }
+                else if (currentRiverRun.Count > 0)
+                {
+                    (int X, int Y)? entryLand = (pi - currentRiverRun.Count - 1) >= 0 ? path[pi - currentRiverRun.Count - 1] : null;
+                    H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, currentRiverRun, riverRunAlongX, bridgeSpots, occupied, roadMask,
+                        paveInterZoneRoad ? H4Road.Cobble : H4Road.Dirt, entryLand, (px, py), blocked, skipBypassCheck: true, bridgeWalkable: bridgeWalkable);
+                    currentRiverRun.Clear();
+                }
 
-                    if (tile.Road == H4Road.None && tile.Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
-                    {
-                        tile.Road = H4Road.Cobble;
-                        roadsPlaced++;
-                    }
-                    roadMask[px, py] = true;
+                // Always mark pass corridor in roadMask so mini-biomes, labyrinths & dense forests NEVER seal it!
+                roadMask[px, py] = true;
+                if (paveInterZoneRoad && tile.Road == H4Road.None && tile.Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
+                {
+                    tile.Road = H4Road.Cobble;
+                    roadsPlaced++;
                 }
             }
             if (currentRiverRun.Count > 0)
-                H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, currentRiverRun, riverRunAlongX, bridgeSpots, occupied, roadMask, H4Road.Cobble, blocked: blocked);
+                H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, currentRiverRun, riverRunAlongX, bridgeSpots, occupied, roadMask,
+                    paveInterZoneRoad ? H4Road.Cobble : H4Road.Dirt, blocked: blocked, skipBypassCheck: true, bridgeWalkable: bridgeWalkable);
 
-            if (guardSpot is { } gs && conn.GuardValue > 0 && !blocked[gs.X, gs.Y])
+            if (guardSpot is { } gs && conn.GuardValue > 0 && !blocked[gs.X, gs.Y] && !occupied[gs.X, gs.Y]
+                && geom.GetTile(layer, gs.X, gs.Y).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
             {
                 var gTerrain = geom.GetTile(layer, gs.X, gs.Y).Terrain;
                 int borderGuardVal = Math.Clamp((int)Math.Round(conn.GuardValue * 0.72 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0)), 1400, 26000);
@@ -1809,23 +1960,54 @@ public sealed partial class H4MapGenerator
         }
 
         // 7. Place SOLID CONTINUOUS Border Mountain & Dense Forest chains along zone borders
-        //    (Strictly respecting occupied/blocked so mountains NEVER spawn on top of mines or towns!)
+        //    (Only sets blocked/occupied when an actual obstacle is placed -> ZERO phantom ghost-blocked tiles!)
         var borderAnchor = new bool[size, size];
         foreach (var (x, y) in geom.EnumerateAllCells())
         {
             if (isBorder[x, y] && !passCells.Contains((x, y)) && !roadMask[x, y] && !occupied[x, y] && !blocked[x, y] && !borderAnchor[x, y] && geom.IsInsideWithMargin(x, y, 5))
             {
-                blocked[x, y] = true;
-                occupied[x, y] = true;
                 if (rng.NextDouble() < 0.88 && !NearRoad(roadMask, size, x, y))
                 {
                     var terrain = geom.GetTile(layer, x, y).Terrain;
                     if (terrain != H4Terrain.WaterRiver && terrain != H4Terrain.WaterShallow && terrain != H4Terrain.WaterDeep)
                     {
-                        bool preferMtn = rng.NextDouble() < 0.65;
-                        map.Objects.Add(H4BiomeRegistry.CreateBiomeObstacle(zoneBiomes[zoneGrid[x, y]], rng, x, y, preferMountain: preferMtn));
+                        var zbBorder = zoneBiomes[zoneGrid[x, y]];
+                        H4AlignedObject borderObj;
+                        bool isMtnObj = false;
+                        if (mtnDensity <= 0.01 && opts.ForestDensity <= 0.01)
+                        {
+                            var rPool = zbBorder.RockPools[rng.Next(zbBorder.RockPools.Length)];
+                            borderObj = H4BiomeRegistry.InstantiateDecor(rPool, rng, x, y, z: 0, terrain: terrain);
+                        }
+                        else if (mtnDensity <= 0.01)
+                        {
+                            var tPool = zbBorder.TreePools[rng.Next(zbBorder.TreePools.Length)];
+                            borderObj = H4BiomeRegistry.InstantiateDecor(tPool, rng, x, y, z: 0, terrain: terrain);
+                        }
+                        else if (opts.ForestDensity <= 0.01 || rng.NextDouble() < 0.60)
+                        {
+                            var mPool = zbBorder.MountainPools[rng.Next(zbBorder.MountainPools.Length)];
+                            borderObj = H4BiomeRegistry.InstantiateDecor(mPool, rng, x, y, z: 0, terrain: terrain);
+                            isMtnObj = true;
+                        }
+                        else
+                        {
+                            var tPool = zbBorder.TreePools[rng.Next(zbBorder.TreePools.Length)];
+                            borderObj = H4BiomeRegistry.InstantiateDecor(tPool, rng, x, y, z: 0, terrain: terrain);
+                        }
+                        map.Objects.Add(borderObj);
                         borderAnchor[x, y] = true;
-                        MarkRect(occupied, size, x, y, x + 2, y + 2);
+                        blocked[x, y] = true;
+                        occupied[x, y] = true;
+                        if (isMtnObj)
+                        {
+                            MarkRect(blocked, size, x, y, x + 1, y + 1);
+                            MarkRect(occupied, size, x, y, x + 3, y + 2);
+                        }
+                        else
+                        {
+                            MarkRect(occupied, size, x, y, x + 2, y + 2);
+                        }
                     }
                 }
             }
@@ -1928,7 +2110,7 @@ public sealed partial class H4MapGenerator
                         else if (branchRiverRun.Count > 0)
                         {
                             (int X, int Y)? bEntry = (pi - branchRiverRun.Count - 1) >= 0 ? path[pi - branchRiverRun.Count - 1] : null;
-                            H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, branchRiverRun, branchAlongX, bridgeSpots, occupied, roadMask, H4Road.Dirt, bEntry, (px, py), blocked);
+                            H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, branchRiverRun, branchAlongX, bridgeSpots, occupied, roadMask, H4Road.Dirt, bEntry, (px, py), blocked, bridgeWalkable: bridgeWalkable);
                             branchRiverRun.Clear();
                         }
                         if (tile.Road == H4Road.None && tile.Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
@@ -1939,10 +2121,11 @@ public sealed partial class H4MapGenerator
                         roadMask[px, py] = true;
                     }
                     if (branchRiverRun.Count > 0)
-                        H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, branchRiverRun, branchAlongX, bridgeSpots, occupied, roadMask, H4Road.Dirt, blocked: blocked);
+                        H4ObjectCatalog.PlaceBridgeSpan(map, layer, geom, branchRiverRun, branchAlongX, bridgeSpots, occupied, roadMask, H4Road.Dirt, blocked: blocked, bridgeWalkable: bridgeWalkable);
                 }
 
-                if (guarded && geom.IsInside(mx, my) && !blocked[mx, my])
+                if (guarded && geom.IsInside(mx, my) && !blocked[mx, my] && !occupied[mx, my]
+                    && geom.GetTile(layer, mx, my).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
                 {
                     var mProg = GetDistanceProgression(mx, my, z.Type);
                     int baseVal = rng.Next(minG, Math.Max(minG + 1, maxG));
@@ -1957,6 +2140,10 @@ public sealed partial class H4MapGenerator
 
         // 8b. Stamp UNIQUE WALLED MINI-BIOMES & FOREST MAZES *BEFORE* random clutter so they ALWAYS claim prime landmark space!
         var placedMicroInfos = new List<PlacedMicroBiomeInfo>();
+        var microCenters = new List<(int X, int Y, int R, int ZoneId)>();
+        bool hasAnyAllowedArtifact = opts.ArtifactMultiplier > 0.001 && H4ObjectCatalog.HasAllowedArtifact(opts.AllowedArtifactIds, isEquiProfile);
+        var sharedSpawnWeights = RmgSpawnWeights.LoadOrDefault(opts.SpawnWeightsPath);
+        var sharedPriceCfg = ArtifactPriceConfig.LoadOrDefault(opts.ArtifactPricesPath);
         if (opts.MicroBiomeCount > 0)
         {
             var activeMicro = opts.EnabledMicroBiomeIds != null
@@ -1980,15 +2167,17 @@ public sealed partial class H4MapGenerator
             int totalToPlace = Math.Clamp(opts.MicroBiomeCount, 0, 60);
             int placedMicro = 0;
             int nextKeymasterColor = 0;
-            var microCenters = new List<(int X, int Y, int R, int ZoneId)>();
             var microCountByZone = tpl.Zones.ToDictionary(z => z.Id, _ => 0);
+            var exhaustedMicroZones = new HashSet<int>();
 
             for (int mi = 0; mi < activeMicro.Count && placedMicro < totalToPlace; mi++)
             {
                 var spec = activeMicro[mi];
+                var availZones = tpl.Zones.Where(z => !exhaustedMicroZones.Contains(z.Id)).ToList();
+                if (availZones.Count == 0) break;
                 var targetZone = balanceMicro
-                    ? tpl.Zones.OrderBy(z => microCountByZone[z.Id]).ThenBy(z => z.Id).First()
-                    : tpl.Zones[rng.Next(tpl.Zones.Count)];
+                    ? availZones.OrderBy(z => microCountByZone[z.Id]).ThenBy(z => z.Id).First()
+                    : availZones[rng.Next(availZones.Count)];
 
                 var zc = zoneCenters[targetZone.Id];
                 // Varied mini-biome sizes: compact on Small maps so walls don't eat the map, grander on Large/XL!
@@ -2005,18 +2194,23 @@ public sealed partial class H4MapGenerator
                     foreach (var mcPrev in microCenters)
                     {
                         int d2 = (mcPrev.X - cxCand) * (mcPrev.X - cxCand) + (mcPrev.Y - cyCand) * (mcPrev.Y - cyCand);
-                        // Shared-wall chaining: allow touching right at wall-to-wall distance (rPrev + rad - 1),
-                        // while preventing interior overlap (< rPrev + rad - 2)!
                         int minDist = allowSharedWall ? (mcPrev.R + rad - 1) : (mcPrev.R + rad + 2);
                         if (d2 < minDist * minDist) return false;
                     }
                     if (!IsRectFree(geom, occupied, blocked, roadMask, isBorder, cxCand - 2, cyCand - 2, 5, 5, pad: 0)) return false;
-                    int clearR = rad + 3;
-                    for (int dy = -clearR; dy <= clearR; dy += 2)
-                    for (int dx = -clearR; dx <= clearR; dx += 2)
+                    // Scan EVERY tile (stride 1!) within rad + 2 so 1-tile highways, rivers, lakes, borders, and mines are NEVER stomped!
+                    int clearR = rad + 2;
+                    int clearR2 = clearR * clearR;
+                    int innerR2 = (rad + 1) * (rad + 1);
+                    for (int dy = -clearR; dy <= clearR; dy++)
+                    for (int dx = -clearR; dx <= clearR; dx++)
                     {
+                        int d2 = dx * dx + dy * dy;
+                        if (d2 > clearR2) continue;
                         int tx = cxCand + dx, ty = cyCand + dy;
                         if (!geom.IsInside(tx, ty) || roadMask[tx, ty] || isWater[tx, ty] || geom.GetTile(layer, tx, ty).Terrain == H4Terrain.WaterRiver)
+                            return false;
+                        if (d2 <= innerR2 && (isBorder[tx, ty] || (!allowSharedWall && (blocked[tx, ty] || occupied[tx, ty]))))
                             return false;
                     }
                     return true;
@@ -2058,50 +2252,60 @@ public sealed partial class H4MapGenerator
                         chosenCenter = cand;
                 }
 
-                if (chosenCenter is not { } mc) continue;
+                if (chosenCenter is not { } mc)
+                {
+                    if (balanceMicro) exhaustedMicroZones.Add(targetZone.Id);
+                    continue;
+                }
                 int actualZoneId = zoneGrid[mc.X, mc.Y];
                 microCenters.Add((mc.X, mc.Y, r, actualZoneId));
                 if (microCountByZone.ContainsKey(actualZoneId)) microCountByZone[actualZoneId]++;
 
-                // Seal up to 3 high-value mini-biomes with a colored Border Gate + paired Keymaster Tent in another zone!
+                // Seal up to 3 high-value mini-biomes with a colored Border Gate + paired Keymaster Tent in a DIFFERENT zone!
                 int? keyColor = null;
                 if (nextKeymasterColor < 3 && spec.GuardValue >= 7000 && tpl.Zones.Count >= 2)
                 {
-                    var tentZone = tpl.Zones[(targetZone.Id + nextKeymasterColor) % tpl.Zones.Count];
-                    var tzc = zoneCenters[tentZone.Id];
-                    if (TryFindZoneCellSpot(geom, zoneCells[tentZone.Id], occupied, blocked, roadMask, isBorder, tzc.X, tzc.Y, 9, 2, 2, pad: 1, rng, out var tentSpot))
+                    var tentCandidates = tpl.Zones.Where(z => z.Id != actualZoneId
+                        && (!balance.EnforceBalance || z.Type != ZoneType.PlayerStart)).ToList();
+                    if (tentCandidates.Count == 0 && !balance.EnforceBalance)
+                        tentCandidates = tpl.Zones.Where(z => z.Id != actualZoneId).ToList();
+                    if (tentCandidates.Count > 0)
                     {
-                        keyColor = nextKeymasterColor++;
-                        map.Objects.Add(H4ObjectCatalog.CreateKeymasterTent(tentSpot.X, tentSpot.Y, keyColor.Value));
-                        MarkRect(blocked, size, tentSpot.X, tentSpot.Y, tentSpot.X + 1, tentSpot.Y + 1);
-                        MarkRect(occupied, size, tentSpot.X - 1, tentSpot.Y - 1, tentSpot.X + 2, tentSpot.Y + 2);
-                        int tgx = tentSpot.X + 1, tgy = tentSpot.Y + 2;
-                        if (geom.IsInside(tgx, tgy) && !blocked[tgx, tgy] && !roadMask[tgx, tgy])
+                        var tentZone = tentCandidates[nextKeymasterColor % tentCandidates.Count];
+                        var tzc = zoneCenters[tentZone.Id];
+                        if (TryFindZoneCellSpot(geom, zoneCells[tentZone.Id], occupied, blocked, roadMask, isBorder, tzc.X, tzc.Y, 9, 2, 2, pad: 1, rng, out var tentSpot))
                         {
-                            var tTer = geom.GetTile(layer, tgx, tgy).Terrain;
-                            var tProg = GetDistanceProgression(tgx, tgy, tentZone.Type);
-                            int tGuard = Math.Clamp((int)Math.Round(5500 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * tProg.GuardScale), 900, tProg.MaxGuardCap);
-                            map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, tgx, tgy, tGuard, tTer));
-                            occupied[tgx, tgy] = true;
-                            guardsPlaced++;
+                            keyColor = nextKeymasterColor++;
+                            map.Objects.Add(H4ObjectCatalog.CreateKeymasterTent(tentSpot.X, tentSpot.Y, keyColor.Value));
+                            MarkRect(blocked, size, tentSpot.X, tentSpot.Y, tentSpot.X + 1, tentSpot.Y + 1);
+                            MarkRect(occupied, size, tentSpot.X - 1, tentSpot.Y - 1, tentSpot.X + 2, tentSpot.Y + 2);
+                            int tgx = tentSpot.X + 1, tgy = tentSpot.Y + 2;
+                            if (geom.IsInside(tgx, tgy) && !blocked[tgx, tgy] && !occupied[tgx, tgy] && !roadMask[tgx, tgy]
+                                && geom.GetTile(layer, tgx, tgy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
+                            {
+                                var tTer = geom.GetTile(layer, tgx, tgy).Terrain;
+                                var tProg = GetDistanceProgression(tgx, tgy, tentZone.Type);
+                                int tGuard = Math.Clamp((int)Math.Round(5500 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * tProg.GuardScale), 900, tProg.MaxGuardCap);
+                                map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, tgx, tgy, tGuard, tTer));
+                                occupied[tgx, tgy] = true;
+                                guardsPlaced++;
+                            }
                         }
                     }
                 }
 
                 var prog = GetDistanceProgression(mc.X, mc.Y, targetZone.Type);
-                int usedEntry = StampMicroBiome(map, layer, geom, occupied, blocked, roadMask, spec, mc.X, mc.Y, r, keyColor, antiSteal, opts.GuardMultiplier * prog.GuardScale, opts.ArtifactMultiplier, prog.MinArtTier, prog.MaxArtTier, opts.AllowedArtifactIds, opts.EnabledBuildings, isEquiProfile, opts.ExperimentalSchoolSkills, rng, ref guardsPlaced, maxGuardCap: prog.MaxGuardCap);
+                int usedEntry = StampMicroBiome(map, layer, geom, occupied, blocked, roadMask, spec, mc.X, mc.Y, r, keyColor, antiSteal, opts.GuardMultiplier * prog.GuardScale, hasAnyAllowedArtifact ? opts.ArtifactMultiplier : 0.0, prog.MinArtTier, prog.MaxArtTier, opts.AllowedArtifactIds, opts.EnabledBuildings, isEquiProfile, opts.ExperimentalSchoolSkills, rng, ref guardsPlaced, maxGuardCap: prog.MaxGuardCap, spawnWeights: sharedSpawnWeights);
                 bool isWalledSpec = spec.Style is not (MicroBiomeStyle.OpenScenic or MicroBiomeStyle.DensePassableWoods);
                 placedMicroInfos.Add(new PlacedMicroBiomeInfo(
                     mc.X, mc.Y, r, actualZoneId, usedEntry, keyColor.HasValue,
                     spec.GuardValue, isWalledSpec, spec.Name));
                 placedMicro++;
             }
+        }
 
-            // 8c. True Graph-Based Surface Labyrinth (Growing Tree DFS + 24% loops, on Medium/Large/XL):
-            //     Builds mathematically 100%-connected winding corridors (5-7 tiles wide) across ~40% of the map,
-            //     using CLEAN homogeneous walls per biome (uniform forest canopy or uniform mountain ridge — NEVER mixed rock soup!)
-            //     and tucks treasure/chests into dead-end pockets so exploring the labyrinth feels rewarding!
-            if (size >= 152 && (mtnDensity > 0.20 || opts.ForestDensity > 0.25))
+        // 8c. True Graph-Based Surface Labyrinth (Growing Tree DFS + 24% loops, on Medium/Large/XL — independent of MicroBiomeCount!):
+        if (size >= 152 && (mtnDensity > 0.20 || opts.ForestDensity > 0.25))
             {
                 const int cellStep = 9; // 5-7 tile wide walkable corridors, 1-2 tile clean walls -> 100% passable!
                 int originX = 10 + rng.Next(0, 4);
@@ -2249,9 +2453,10 @@ public sealed partial class H4MapGenerator
 
                     // Render ONLY internal walls between two active maze cells (perimeter stays naturally open so players enter freely!)
                     bool balanceMazeLoot = balance.EnforceBalance && balance.BalanceArtifactsAndResources;
-                    var mazePocketPool = opts.ArtifactMultiplier <= 0.001
-                        ? H4ObjectCatalog.ClusterPickups.Where(p => p.TypeName is not ("random_artifact" or "magic_gem")).ToArray()
-                        : H4ObjectCatalog.ClusterPickups;
+                    var mazeBasePickups = RmgSpawnWeights.Apply(H4ObjectCatalog.ClusterPickups, sharedSpawnWeights.Pickups);
+                    var mazePocketPool = !hasAnyAllowedArtifact
+                        ? mazeBasePickups.Where(p => p.TypeName is not ("random_artifact" or "magic_gem")).ToArray()
+                        : mazeBasePickups;
                     for (int gy = 0; gy < rows; gy++)
                     for (int gx = 0; gx < cols; gx++)
                     {
@@ -2272,22 +2477,29 @@ public sealed partial class H4MapGenerator
                         if (openSides == 1 && mazePocketPool.Length > 0)
                         {
                             int px = xBase + cellStep / 2, py = yBase + cellStep / 2;
-                            if (geom.IsInsideWithMargin(px, py, 6) && !occupied[px, py] && !blocked[px, py] && !roadMask[px, py] && !isWater[px, py])
+                            if (geom.IsInsideWithMargin(px, py, 6) && !occupied[px, py] && !blocked[px, py] && !roadMask[px, py] && !isWater[px, py]
+                                && geom.GetTile(layer, px, py).Terrain != H4Terrain.WaterRiver)
                             {
-                                // When BalanceArtifactsAndResources is ON, keep labyrinth bonus pockets in Neutral/Treasure zones
-                                // so one player's starting zone never gets an asymmetric cluster of free chests!
                                 int pZoneId = zoneGrid[px, py];
                                 if (balanceMazeLoot && zoneById.TryGetValue(pZoneId, out var pz) && pz.Type == ZoneType.PlayerStart)
                                     continue;
                                 var pocketPick = mazePocketPool[rng.Next(mazePocketPool.Length)];
-                                map.Objects.Add(H4ObjectCatalog.Instantiate(pocketPick, px, py));
+                                if (pocketPick.TypeName == "random_artifact")
+                                {
+                                    var pZoneType = zoneById.TryGetValue(pZoneId, out var pzz) ? pzz.Type : ZoneType.Neutral;
+                                    var pProg = GetDistanceProgression(px, py, pZoneType);
+                                    map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(geom.GetTile(layer, px, py).Terrain, null, pProg.MinArtTier, pProg.MaxArtTier, opts.AllowedArtifactIds, rng, px, py, z: 0, isEquilibris: isEquiProfile));
+                                }
+                                else
+                                {
+                                    map.Objects.Add(H4ObjectCatalog.Instantiate(pocketPick, px, py));
+                                }
                                 occupied[px, py] = true;
                             }
                         }
                     }
                 }
             }
-        }
 
         // 9. Populate zones with Starter Pack, Creature Banks, Power-ups, Guarded Treasure Clusters, and Groves
         //    (Strictly respecting roadMask so ZERO objects ever spawn on a road!)
@@ -2303,7 +2515,7 @@ public sealed partial class H4MapGenerator
         if (balancePowerUps || balanceLoot)
         {
             double tScaleInit = Math.Clamp(opts.TreasureMultiplier, 0.25, 10.0);
-            var swInit = RmgSpawnWeights.LoadOrDefault(opts.SpawnWeightsPath);
+            var swInit = sharedSpawnWeights;
             if (balancePowerUps)
             {
                 var gpInit = H4ObjectCatalog.PowerUpBuildings
@@ -2332,19 +2544,20 @@ public sealed partial class H4MapGenerator
 
             if (z.Type == ZoneType.PlayerStart)
             {
-                if (sgZone.LearningStone && TryFindFootprintSpot(geom, zoneGrid, occupied, blocked, roadMask, isBorder, z.Id, cx, cy, 5, 12, 2, 2, pad: 1, rng, out var ls))
+                bool StartBuildingOn(string name) => opts.EnabledBuildings == null || opts.EnabledBuildings.Contains(name);
+                if (sgZone.LearningStone && StartBuildingOn("Learning Stone") && TryFindFootprintSpot(geom, zoneGrid, occupied, blocked, roadMask, isBorder, z.Id, cx, cy, 5, 12, 2, 2, pad: 1, rng, out var ls))
                 {
                     map.Objects.Add(H4ObjectCatalog.Instantiate(H4ObjectCatalog.LearningStone, ls.X, ls.Y));
                     MarkRect(blocked, size, ls.X, ls.Y, ls.X + 1, ls.Y + 1);
                     MarkRect(occupied, size, ls.X - 1, ls.Y - 1, ls.X + 2, ls.Y + 2);
                 }
-                if (sgZone.Windmill && TryFindFootprintSpot(geom, zoneGrid, occupied, blocked, roadMask, isBorder, z.Id, cx, cy, 7, 15, 2, 2, pad: 1, rng, out var wm))
+                if (sgZone.Windmill && StartBuildingOn("Windmill") && TryFindFootprintSpot(geom, zoneGrid, occupied, blocked, roadMask, isBorder, z.Id, cx, cy, 7, 15, 2, 2, pad: 1, rng, out var wm))
                 {
                     map.Objects.Add(H4ObjectCatalog.Instantiate(H4ObjectCatalog.Windmill, wm.X, wm.Y));
                     MarkRect(blocked, size, wm.X, wm.Y, wm.X + 1, wm.Y + 1);
                     MarkRect(occupied, size, wm.X - 1, wm.Y - 1, wm.X + 2, wm.Y + 2);
                 }
-                if (sgZone.Stables && TryFindFootprintSpot(geom, zoneGrid, occupied, blocked, roadMask, isBorder, z.Id, cx, cy, 6, 15, 2, 2, pad: 1, rng, out var stb))
+                if (sgZone.Stables && StartBuildingOn("Stables") && TryFindFootprintSpot(geom, zoneGrid, occupied, blocked, roadMask, isBorder, z.Id, cx, cy, 6, 15, 2, 2, pad: 1, rng, out var stb))
                 {
                     map.Objects.Add(H4ObjectCatalog.Instantiate(H4ObjectCatalog.Stables, stb.X, stb.Y));
                     MarkRect(blocked, size, stb.X, stb.Y, stb.X + 1, stb.Y + 1);
@@ -2352,18 +2565,24 @@ public sealed partial class H4MapGenerator
                 }
                 if (sgZone.BlacksmithOrMarket && TryFindFootprintSpot(geom, zoneGrid, occupied, blocked, roadMask, isBorder, z.Id, cx, cy, 6, 16, 2, 2, pad: 1, rng, out var bmPos))
                 {
-                    var bmBp = H4ObjectCatalog.PowerUpBuildings.First(b => b.Name == (rng.NextDouble() < 0.5 ? "Blacksmith" : "Trading Post"));
-                    map.Objects.Add(H4ObjectCatalog.Instantiate(bmBp, bmPos.X, bmPos.Y));
-                    MarkRect(blocked, size, bmPos.X, bmPos.Y, bmPos.X + 1, bmPos.Y + 1);
-                    MarkRect(occupied, size, bmPos.X - 1, bmPos.Y - 1, bmPos.X + 2, bmPos.Y + 2);
+                    string pickBm = rng.NextDouble() < 0.5 ? "Blacksmith" : "Trading Post";
+                    if (!StartBuildingOn(pickBm)) pickBm = pickBm == "Blacksmith" ? "Trading Post" : "Blacksmith";
+                    if (StartBuildingOn(pickBm))
+                    {
+                        var bmBp = H4ObjectCatalog.PowerUpBuildings.First(b => b.Name == pickBm);
+                        map.Objects.Add(H4ObjectCatalog.Instantiate(bmBp, bmPos.X, bmPos.Y));
+                        MarkRect(blocked, size, bmPos.X, bmPos.Y, bmPos.X + 1, bmPos.Y + 1);
+                        MarkRect(occupied, size, bmPos.X - 1, bmPos.Y - 1, bmPos.X + 2, bmPos.Y + 2);
+                    }
                 }
-                if (sgZone.StarterArtifact && TryFindFootprintSpot(geom, zoneGrid, occupied, blocked, roadMask, isBorder, z.Id, cx, cy, 7, 16, 1, 1, pad: 1, rng, out var artPos))
+                if (sgZone.StarterArtifact && hasAnyAllowedArtifact && TryFindFootprintSpot(geom, zoneGrid, occupied, blocked, roadMask, isBorder, z.Id, cx, cy, 7, 16, 1, 1, pad: 1, rng, out var artPos))
                 {
                     var artTerr = geom.GetTile(layer, artPos.X, artPos.Y).Terrain;
                     map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(artTerr, null, 0, 1, opts.AllowedArtifactIds, rng, artPos.X, artPos.Y, z: 0, isEquilibris: isEquiProfile));
                     occupied[artPos.X, artPos.Y] = true;
                     int agx = artPos.X, agy = antiSteal ? artPos.Y : artPos.Y + 1;
-                    if (geom.IsInside(agx, agy) && (antiSteal || (!blocked[agx, agy] && !roadMask[agx, agy] && !occupied[agx, agy])))
+                    if (geom.IsInside(agx, agy) && (antiSteal || (!blocked[agx, agy] && !roadMask[agx, agy] && !occupied[agx, agy]))
+                        && geom.GetTile(layer, agx, agy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
                     {
                         int stGuardVal = Math.Clamp((int)Math.Round(1600 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0)), z.MinGuardValue, z.MaxGuardValue * 5);
                         map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, agx, agy, stGuardVal, artTerr));
@@ -2372,7 +2591,7 @@ public sealed partial class H4MapGenerator
                     }
                 }
 
-                if (z.GuaranteedWoodAndOre)
+                if (sgZone.WoodAndOreMines && z.GuaranteedWoodAndOre)
                 {
                     var starterPicks = new[] { "Wood Pile", "Wood Pile", "Ore Pile", "Ore Pile", "Gold Pile", "Gold Pile", "Treasure Chest", "Treasure Chest" };
                     foreach (var name in starterPicks)
@@ -2387,7 +2606,7 @@ public sealed partial class H4MapGenerator
                 }
             }
 
-            // Creature Dwellings: near a PlayerStart town -> LinkedPlayer; far from towns / Neutral / Treasure -> Biome-specific dwelling!
+            // Creature Dwellings: respect EnabledBuildings & real 3x3 footprints for Lvl 2-4 dwellings!
             var myZoneCells = zoneCells[z.Id];
             H4PlayerColor? zonePlayer = z.Type == ZoneType.PlayerStart && z.OwnerPlayerIndex is int zpIdx ? (H4PlayerColor)zpIdx : null;
             int[] dwellingLevels = z.Type switch
@@ -2397,37 +2616,42 @@ public sealed partial class H4MapGenerator
                 ZoneType.Treasure    => [3, 4],
                 _                    => [1, 2]
             };
-            foreach (int lvl in dwellingLevels)
+            bool anySurfaceDwelling = H4ObjectCatalog.HasAllowedDwelling(opts.EnabledBuildings);
+            if (anySurfaceDwelling)
             {
-                var (dwW, dwH) = lvl switch { 1 => (2, 2), 2 => (2, 2), 3 => (2, 3), _ => (3, 3) };
-                if (TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 8, dwW, dwH, pad: 1, rng, out var dwSpot))
+                foreach (int lvl in dwellingLevels)
                 {
-                    double distToTown = Math.Sqrt((dwSpot.X - cx) * (dwSpot.X - cx) + (dwSpot.Y - cy) * (dwSpot.Y - cy));
-                    var dwTerrain = geom.GetTile(layer, dwSpot.X, dwSpot.Y).Terrain;
-                    if (zonePlayer.HasValue && distToTown <= 18.0)
+                    var (dwW, dwH) = lvl <= 1 ? (2, 2) : (3, 3);
+                    if (TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 8, dwW, dwH, pad: 1, rng, out var dwSpot))
                     {
-                        map.Objects.Add(new H4RandomDwellingObject
+                        double distToTown = Math.Sqrt((dwSpot.X - cx) * (dwSpot.X - cx) + (dwSpot.Y - cy) * (dwSpot.Y - cy));
+                        var dwTerrain = geom.GetTile(layer, dwSpot.X, dwSpot.Y).Terrain;
+                        if (zonePlayer.HasValue && distToTown <= 18.0 && opts.EnabledBuildings == null)
                         {
-                            X = dwSpot.X, Y = dwSpot.Y, Z = 0,
-                            Level = lvl,
-                            Owner = H4PlayerColor.Neutral,
-                            LinkedPlayer = zonePlayer
-                        });
-                    }
-                    else
-                    {
-                        map.Objects.Add(H4ObjectCatalog.CreateBiomeDwelling(dwTerrain, null, Math.Max(1, lvl - 1), Math.Min(4, lvl + 1), rng, dwSpot.X, dwSpot.Y, z: 0, enabledBuildings: opts.EnabledBuildings));
-                    }
-                    MarkRect(blocked, size, dwSpot.X, dwSpot.Y, dwSpot.X + dwW - 1, dwSpot.Y + dwH - 1);
-                    MarkRect(occupied, size, dwSpot.X - 1, dwSpot.Y - 1, dwSpot.X + dwW, dwSpot.Y + dwH);
-                    int gx = dwSpot.X + 1, gy = dwSpot.Y + dwH;
-                    if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !roadMask[gx, gy])
-                    {
-                        var dwProg = GetDistanceProgression(gx, gy, z.Type);
-                        int gVal = Math.Clamp((int)Math.Round(lvl * 2200 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * dwProg.GuardScale), 650, dwProg.MaxGuardCap);
-                        map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, gx, gy, gVal, dwTerrain));
-                        occupied[gx, gy] = true;
-                        guardsPlaced++;
+                            map.Objects.Add(new H4RandomDwellingObject
+                            {
+                                X = dwSpot.X, Y = dwSpot.Y, Z = 0,
+                                Level = lvl,
+                                Owner = H4PlayerColor.Neutral,
+                                LinkedPlayer = zonePlayer
+                            });
+                        }
+                        else
+                        {
+                            map.Objects.Add(H4ObjectCatalog.CreateBiomeDwelling(dwTerrain, null, Math.Max(1, lvl - 1), Math.Min(4, lvl + 1), rng, dwSpot.X, dwSpot.Y, z: 0, enabledBuildings: opts.EnabledBuildings));
+                        }
+                        MarkRect(blocked, size, dwSpot.X, dwSpot.Y, dwSpot.X + dwW - 1, dwSpot.Y + dwH - 1);
+                        MarkRect(occupied, size, dwSpot.X - 1, dwSpot.Y - 1, dwSpot.X + dwW, dwSpot.Y + dwH);
+                        int gx = dwSpot.X + 1, gy = dwSpot.Y + dwH;
+                        if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !occupied[gx, gy] && !roadMask[gx, gy]
+                            && geom.GetTile(layer, gx, gy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
+                        {
+                            var dwProg = GetDistanceProgression(gx, gy, z.Type);
+                            int gVal = Math.Clamp((int)Math.Round(lvl * 2200 * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * dwProg.GuardScale), 650, dwProg.MaxGuardCap);
+                            map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, gx, gy, gVal, dwTerrain));
+                            occupied[gx, gy] = true;
+                            guardsPlaced++;
+                        }
                     }
                 }
             }
@@ -2462,9 +2686,9 @@ public sealed partial class H4MapGenerator
                 }
             }
 
-            // Creature Banks (filtered by Building Selector + weighted by spawn_weights.json!)
+            // Creature Banks (filtered by Building Selector + weighted by spawn_weights.json + exact Width x Height!)
             double tScale = Math.Clamp(opts.TreasureMultiplier, 0.25, 10.0);
-            var spawnWeights = RmgSpawnWeights.LoadOrDefault(opts.SpawnWeightsPath);
+            var spawnWeights = sharedSpawnWeights;
             var bankPool = opts.EnabledBuildings != null
                 ? H4ObjectCatalog.CreatureBanks.Where(b => opts.EnabledBuildings.Contains(b.Name))
                 : H4ObjectCatalog.CreatureBanks;
@@ -2475,11 +2699,11 @@ public sealed partial class H4MapGenerator
             for (int b = 0; b < bankCount && bankWeightSum > 0; b++)
             {
                 var bankBp = PickWeighted(activeBanks, bankWeightSum, rng);
-                if (TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 8, 3, 3, pad: 1, rng, out var bpSpot))
+                if (TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 8, bankBp.Width, bankBp.Height, pad: 1, rng, out var bpSpot))
                 {
                     map.Objects.Add(H4ObjectCatalog.Instantiate(bankBp, bpSpot.X, bpSpot.Y));
-                    MarkRect(blocked, size, bpSpot.X, bpSpot.Y, bpSpot.X + 2, bpSpot.Y + 2);
-                    MarkRect(occupied, size, bpSpot.X - 1, bpSpot.Y - 1, bpSpot.X + 3, bpSpot.Y + 3);
+                    MarkRect(blocked, size, bpSpot.X, bpSpot.Y, bpSpot.X + bankBp.Width - 1, bpSpot.Y + bankBp.Height - 1);
+                    MarkRect(occupied, size, bpSpot.X - 1, bpSpot.Y - 1, bpSpot.X + bankBp.Width, bpSpot.Y + bankBp.Height);
                 }
             }
 
@@ -2507,15 +2731,15 @@ public sealed partial class H4MapGenerator
                 }
             }
 
-            // Resource Veins / Deposits (rich one-time veins across all zones)
+            // Resource Veins / Deposits (3x2 footprint matching Wood/Ore veins!)
             int veinCount = z.Type == ZoneType.Treasure ? 2 : 1;
             for (int vn = 0; vn < veinCount; vn++)
             {
-                if (TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 7, 2, 2, pad: 1, rng, out var vnPos))
+                if (TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 7, 3, 2, pad: 1, rng, out var vnPos))
                 {
                     map.Objects.Add(H4ObjectCatalog.CreateResourceVein(rng, vnPos.X, vnPos.Y, z: 0));
-                    MarkRect(blocked, size, vnPos.X, vnPos.Y, vnPos.X + 1, vnPos.Y + 1);
-                    MarkRect(occupied, size, vnPos.X - 1, vnPos.Y - 1, vnPos.X + 2, vnPos.Y + 2);
+                    MarkRect(blocked, size, vnPos.X, vnPos.Y, vnPos.X + 2, vnPos.Y + 1);
+                    MarkRect(occupied, size, vnPos.X - 1, vnPos.Y - 1, vnPos.X + 3, vnPos.Y + 2);
                 }
             }
 
@@ -2558,7 +2782,8 @@ public sealed partial class H4MapGenerator
                     MarkRect(blocked, size, prPos.X, prPos.Y, prPos.X + 1, prPos.Y + 1);
                     MarkRect(occupied, size, prPos.X - 1, prPos.Y - 1, prPos.X + 2, prPos.Y + 2);
                     int pgx = prPos.X + 1, pgy = prPos.Y + 2;
-                    if (geom.IsInside(pgx, pgy) && !blocked[pgx, pgy] && !roadMask[pgx, pgy])
+                    if (geom.IsInside(pgx, pgy) && !blocked[pgx, pgy] && !occupied[pgx, pgy] && !roadMask[pgx, pgy]
+                        && geom.GetTile(layer, pgx, pgy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
                     {
                         var prProg = GetDistanceProgression(pgx, pgy, z.Type);
                         int pGuardVal = Math.Clamp((int)Math.Round(heroLvl * 1100 * Math.Clamp(opts.GuardMultiplier, 0.25, 4.0) * prProg.GuardScale), 1100, prProg.MaxGuardCap);
@@ -2569,10 +2794,10 @@ public sealed partial class H4MapGenerator
                 }
             }
 
-            // Obelisk (1 per zone!)
+            // Gold Obelisk (1 per zone! Always Gold so every Obelisk reveals the Gold Grail marker!)
             if (LandmarkOn("Obelisks") && TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 9, 1, 1, pad: 1, rng, out var obPos))
             {
-                map.Objects.Add(H4ObjectCatalog.CreateObelisk(obPos.X, obPos.Y, black: z.Type == ZoneType.Treasure));
+                map.Objects.Add(H4ObjectCatalog.CreateObelisk(obPos.X, obPos.Y, black: false));
                 occupied[obPos.X, obPos.Y] = true;
             }
 
@@ -2585,10 +2810,9 @@ public sealed partial class H4MapGenerator
                                || TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 7, 2, 2, pad: 1, rng, out shopPos);
                 if (placedShop)
                 {
-                    var priceCfg = ArtifactPriceConfig.LoadOrDefault(opts.ArtifactPricesPath);
                     bool equiProfile = opts.Profile == H4GameProfile.Equilibris351;
                     map.Objects.Add(H4ScriptBuilder.BuildArtifactBuyerHut(
-                        shopPos.X, shopPos.Y, 0, _db.Artifacts, priceCfg, opts.Language, equiProfile));
+                        shopPos.X, shopPos.Y, 0, _db.Artifacts, sharedPriceCfg, opts.Language, equiProfile));
                     MarkRect(blocked, size, shopPos.X, shopPos.Y, shopPos.X + 1, shopPos.Y + 1);
                     MarkRect(occupied, size, shopPos.X - 1, shopPos.Y - 1, shopPos.X + 2, shopPos.Y + 2);
                 }
@@ -2656,9 +2880,15 @@ public sealed partial class H4MapGenerator
                     : PickWeighted(activeBuildings, puWeight, rng);
                 if (TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 7, pu.Width, pu.Height, pad: 1, rng, out var ps))
                 {
-                    // Never place Watch Towers / Redwood Trees / Ice Spires close to each other (>= 22 tiles apart!)
+                    // Never place Watch Towers / Redwood Trees / Ice Spires close to each other (>= 22 tiles apart);
+                    // swap to a non-tower building so BalancePowerUps never loses a slot!
                     if (pu.TypeName == "tower" && shroudSpots.Any(s => (s.X - ps.X) * (s.X - ps.X) + (s.Y - ps.Y) * (s.Y - ps.Y) < 484))
-                        continue;
+                    {
+                        var nonTowers = activeBuildings.Where(b => b.TypeName != "tower" && b.Width <= pu.Width && b.Height <= pu.Height).ToArray();
+                        int ntW = nonTowers.Sum(b => b.Weight);
+                        if (ntW <= 0) continue;
+                        pu = PickWeighted(nonTowers, ntW, rng);
+                    }
                     if (pu.TypeName == "tower") shroudSpots.Add(ps);
                     map.Objects.Add(H4ObjectCatalog.Instantiate(pu, ps.X, ps.Y));
                     MarkRect(blocked, size, ps.X, ps.Y, ps.X + pu.Width - 1, ps.Y + pu.Height - 1);
@@ -2666,7 +2896,8 @@ public sealed partial class H4MapGenerator
                     if (pu.Value >= 1800)
                     {
                         int gx = ps.X + pu.GuardDx, gy = ps.Y + pu.GuardDy;
-                        if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !roadMask[gx, gy])
+                        if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !occupied[gx, gy] && !roadMask[gx, gy]
+                            && geom.GetTile(layer, gx, gy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
                         {
                             var puProg = GetDistanceProgression(gx, gy, z.Type);
                             int gVal = Math.Clamp((int)Math.Round(pu.Value * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * puProg.GuardScale), 650, puProg.MaxGuardCap);
@@ -2686,7 +2917,7 @@ public sealed partial class H4MapGenerator
             double mapAreaScale = size >= 304 ? 2.75 : size >= 228 ? 2.00 : size >= 152 ? 1.40 : 0.95;
             int remainingBudget = (int)Math.Round(effectiveZoneBudget * 1.95 * mapAreaScale * tScale * zoneWealthJitter);
             double guardMult = Math.Clamp(opts.GuardMultiplier, 0.25, 5.0);
-            double artMult = Math.Clamp(opts.ArtifactMultiplier, 0.0, 10.0);
+            double artMult = hasAnyAllowedArtifact ? Math.Clamp(opts.ArtifactMultiplier, 0.0, 10.0) : 0.0;
             var weightedPickups = RmgSpawnWeights.Apply(H4ObjectCatalog.ClusterPickups, spawnWeights.Pickups)
                 .Select(p =>
                 {
@@ -2700,26 +2931,28 @@ public sealed partial class H4MapGenerator
             int maxClusterAttempts = Math.Clamp((int)Math.Round(380 * mapAreaScale * Math.Max(1.0, tScale)), 300, 3000);
             int clusterAttempts = 0;
 
-            // Dedicated Loose Resource Piles pass (Wood, Ore, Gold, Rare piles, Chests & Campfires tucked into clearings!)
-            var pureResourcePiles = H4ObjectCatalog.ClusterPickups
-                .Where(p => p.IsMaterialPile || p.Name is "Treasure Chest" or "Campfire" or "Skeleton Corpse")
-                .ToArray();
+            // Dedicated Loose Resource Piles pass (weighted by spawn_weights.json!)
+            var pureResourcePiles = RmgSpawnWeights.Apply(
+                H4ObjectCatalog.ClusterPickups.Where(p => p.IsMaterialPile || p.Name is "Treasure Chest" or "Campfire" or "Skeleton Corpse"),
+                spawnWeights.Pickups);
+            int purePileWeight = pureResourcePiles.Sum(p => p.Weight);
             int loosePileCount = Math.Clamp((int)Math.Round((size >= 228 ? 14 : size >= 152 ? 9 : 5) * Math.Pow(tScale, 0.78)), 2, 60);
-            for (int lp = 0; lp < loosePileCount && pureResourcePiles.Length > 0; lp++)
+            for (int lp = 0; lp < loosePileCount && purePileWeight > 0; lp++)
             {
                 if (!TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 6, 1, 1, pad: 0, rng, out var lpPos))
                     continue;
                 var pbp = (balanceLoot && z.Type == ZoneType.PlayerStart && lp < sharedStartLoosePiles.Count)
                     ? sharedStartLoosePiles[lp]
-                    : pureResourcePiles[rng.Next(pureResourcePiles.Length)];
+                    : PickWeighted(pureResourcePiles, purePileWeight, rng);
                 map.Objects.Add(H4ObjectCatalog.Instantiate(pbp, lpPos.X, lpPos.Y));
                 occupied[lpPos.X, lpPos.Y] = true;
-                // Guard 1/3 of loose piles (deterministic spacing when BalanceLoot is ON, 35% random otherwise!)
+                // Guard 1/3 of loose piles (in Anti-Steal mode, place guard ON the pile instead of dropping guards!)
                 bool guardLoose = balanceLoot ? (lp % 3 == 0) : (rng.NextDouble() < 0.35);
-                if (!antiSteal && guardLoose)
+                if (guardLoose)
                 {
-                    int lgx = lpPos.X, lgy = lpPos.Y + 1;
-                    if (geom.IsInside(lgx, lgy) && !occupied[lgx, lgy] && !blocked[lgx, lgy] && !roadMask[lgx, lgy])
+                    int lgx = lpPos.X, lgy = antiSteal ? lpPos.Y : lpPos.Y + 1;
+                    if (geom.IsInside(lgx, lgy) && (antiSteal || (!occupied[lgx, lgy] && !blocked[lgx, lgy] && !roadMask[lgx, lgy]))
+                        && geom.GetTile(layer, lgx, lgy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
                     {
                         var prog = GetDistanceProgression(lpPos.X, lpPos.Y, z.Type);
                         int lgVal = Math.Clamp((int)Math.Round(950 * guardMult * prog.GuardScale), 450, prog.MaxGuardCap);
@@ -2792,10 +3025,10 @@ public sealed partial class H4MapGenerator
                 }
             }
 
-            // Dedicated extra guarded Lore Artifact spawns scaled by distance from start town!
-            if (artMult > 0.5)
+            // Dedicated extra guarded Lore Artifact spawns scaled smoothly by ArtifactMultiplier & distance!
+            if (artMult > 0.05)
             {
-                int extraArts = (int)Math.Round((z.Type == ZoneType.Treasure ? 4 : 2) * artMult);
+                int extraArts = Math.Max(artMult >= 0.4 ? 1 : 0, (int)Math.Round((z.Type == ZoneType.Treasure ? 4 : 2) * artMult));
                 for (int ea = 0; ea < extraArts; ea++)
                 {
                     if (!TryFindZoneCellSpot(geom, myZoneCells, occupied, blocked, roadMask, isBorder, cx, cy, 7, 2, 2, pad: 1, rng, out var ap))
@@ -2806,7 +3039,8 @@ public sealed partial class H4MapGenerator
                     occupied[ap.X, ap.Y] = true;
                     int gx = antiSteal ? ap.X : ap.X + 1;
                     int gy = antiSteal ? ap.Y : ap.Y + 1;
-                    if (geom.IsInside(gx, gy) && (antiSteal || (!occupied[gx, gy] && !blocked[gx, gy] && !roadMask[gx, gy])))
+                    if (geom.IsInside(gx, gy) && (antiSteal || (!occupied[gx, gy] && !blocked[gx, gy] && !roadMask[gx, gy]))
+                        && geom.GetTile(layer, gx, gy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
                     {
                         int gVal = Math.Clamp((int)((prog.MaxArtTier * 2400) * guardMult * prog.GuardScale), 650, prog.MaxGuardCap);
                         map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, gx, gy, gVal, aTerrain));
@@ -2915,11 +3149,14 @@ public sealed partial class H4MapGenerator
         {
             int bossTarget = size >= 152 ? 2 : 1;
             int bossesPlaced = 0;
+            var usedBossArchetypes = new HashSet<int>();
             var bossZones = tpl.Zones
                 .Where(z => z.Type == ZoneType.Treasure)
                 .Concat(tpl.Zones.Where(z => z.Type == ZoneType.Neutral).OrderBy(_ => rng.Next()))
                 .ToList();
-            if (bossZones.Count == 0) bossZones = tpl.Zones.ToList();
+            if (bossZones.Count == 0 && !balance.EnforceBalance) bossZones = tpl.Zones.ToList();
+            // In PvP Balance mode, only place Boss Heroes in symmetric Treasure/Neutral zones (or 1 in central Treasure)
+            if (balance.EnforceBalance && bossZones.Count == 1) bossTarget = 1;
 
             var chestBpBoss = H4ObjectCatalog.ClusterPickups.First(b => b.Name == "Treasure Chest");
             foreach (var bz in bossZones)
@@ -2927,13 +3164,15 @@ public sealed partial class H4MapGenerator
                 if (bossesPlaced >= bossTarget) break;
                 var bzc = zoneCenters[bz.Id];
                 var bCells = zoneCells[bz.Id];
-                bool foundSpot = TryFindZoneCellSpot(geom, bCells, occupied, blocked, roadMask, isBorder, bzc.X, bzc.Y, 8, 3, 3, pad: 0, rng, out var bSpot)
-                    || TryFindZoneCellSpot(geom, bCells, occupied, blocked, roadMask, isBorder, bzc.X, bzc.Y, 6, 1, 1, pad: 0, rng, out bSpot);
+                bool foundSpot = TryFindZoneCellSpot(geom, bCells, occupied, blocked, roadMask, isBorder, bzc.X, bzc.Y, 10, 3, 3, pad: 0, rng, out var bSpot)
+                    || TryFindZoneCellSpot(geom, bCells, occupied, blocked, roadMask, isBorder, bzc.X, bzc.Y, 9, 1, 1, pad: 0, rng, out bSpot);
                 if (!foundSpot)
                 {
                     foreach (var cell in bCells.OrderBy(_ => rng.Next()))
                     {
                         if (!geom.IsInsideWithMargin(cell.X, cell.Y, 6) || occupied[cell.X, cell.Y] || blocked[cell.X, cell.Y] || roadMask[cell.X, cell.Y] || isBorder[cell.X, cell.Y])
+                            continue;
+                        if (startTownCenters.Any(sc => (sc.X - cell.X) * (sc.X - cell.X) + (sc.Y - cell.Y) * (sc.Y - cell.Y) < 196))
                             continue;
                         var ct = geom.GetTile(layer, cell.X, cell.Y).Terrain;
                         if (ct is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
@@ -2952,21 +3191,23 @@ public sealed partial class H4MapGenerator
 
                 var bossHero = H4ObjectCatalog.CreateNeutralBossHero(
                     _db, rng, bx, by, 0, bossLvl, opts.GuardMultiplier, bTer,
-                    opts.AllowedArtifactIds, isEquiProfile, opts.ArtifactMultiplier, isRuDesc);
+                    opts.AllowedArtifactIds, isEquiProfile, hasAnyAllowedArtifact ? opts.ArtifactMultiplier : 0.0, isRuDesc, usedBossArchetypes);
                 map.Objects.Add(bossHero);
                 occupied[bx, by] = true;
                 guardsPlaced++;
 
                 // Tuck 1-2 bonus treasures right beside the Boss Hero so defeating them feels like raiding a mini-pyramid!
-                if (geom.IsInside(bx - 1, by - 1) && !occupied[bx - 1, by - 1] && !blocked[bx - 1, by - 1] && !roadMask[bx - 1, by - 1])
+                if (geom.IsInside(bx - 1, by - 1) && !occupied[bx - 1, by - 1] && !blocked[bx - 1, by - 1] && !roadMask[bx - 1, by - 1]
+                    && geom.GetTile(layer, bx - 1, by - 1).Terrain is not (H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver))
                 {
-                    if (opts.ArtifactMultiplier > 0.001)
+                    if (hasAnyAllowedArtifact)
                         map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(bTer, null, 2, 4, opts.AllowedArtifactIds, rng, bx - 1, by - 1, z: 0, isEquilibris: isEquiProfile));
                     else
                         map.Objects.Add(H4ObjectCatalog.Instantiate(chestBpBoss, bx - 1, by - 1));
                     occupied[bx - 1, by - 1] = true;
                 }
-                if (geom.IsInside(bx + 1, by - 1) && !occupied[bx + 1, by - 1] && !blocked[bx + 1, by - 1] && !roadMask[bx + 1, by - 1])
+                if (geom.IsInside(bx + 1, by - 1) && !occupied[bx + 1, by - 1] && !blocked[bx + 1, by - 1] && !roadMask[bx + 1, by - 1]
+                    && geom.GetTile(layer, bx + 1, by - 1).Terrain is not (H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver))
                 {
                     map.Objects.Add(H4ObjectCatalog.Instantiate(chestBpBoss, bx + 1, by - 1));
                     occupied[bx + 1, by - 1] = true;
@@ -2976,11 +3217,12 @@ public sealed partial class H4MapGenerator
         }
 
         // 9b. Portal & Whirlpool Network (Two-Way Gateways, One-Way Teleporters, and Ocean Whirlpools!)
-        //     Keep mandatory template portals alive on pure Portal Arena (no land roads, no sea) so players are never walled in!
-        bool hasMandatoryPortalArena = !isOceanMap && !tpl.Connections.Any(c => !c.IsPortal) && tpl.Connections.Any(c => c.IsPortal);
+        //     Keep mandatory template portals alive on ANY Portal Arena whose zones aren't already sea-separated!
+        bool hasMandatoryPortalArena = !(tpl.Geography is GeographyMode.FourIslands or GeographyMode.Archipelago)
+            && !tpl.Connections.Any(c => !c.IsPortal) && tpl.Connections.Any(c => c.IsPortal);
+        int nextGatewayChannel = 1;
         if (tpl.EnablePortals || hasMandatoryPortalArena)
         {
-            int nextGatewayChannel = 1;
             double portalGuardMult = Math.Clamp(opts.GuardMultiplier, 0.25, 5.0);
 
             bool TryFindPortalSpot(int zoneId, out (int X, int Y) spot)
@@ -3022,7 +3264,8 @@ public sealed partial class H4MapGenerator
                 if (guardVal > 0)
                 {
                     int gx = pA.X + 1, gy = pA.Y + 2;
-                    if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !roadMask[gx, gy])
+                    if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !occupied[gx, gy] && !roadMask[gx, gy]
+                        && geom.GetTile(layer, gx, gy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
                     {
                         var pTer = geom.GetTile(layer, gx, gy).Terrain;
                         int scaledG = Math.Clamp((int)Math.Round(guardVal * portalGuardMult), 1000, 45000);
@@ -3102,30 +3345,35 @@ public sealed partial class H4MapGenerator
             }
         }
 
-        // 9b2. Place 2 linked Hut of the Magi -> Eye of the Magi pairs (respecting Building Selector!):
-        //      Eyes are placed directly on RICH MINI-BIOMES, OBELISKS, or RELIC ARTIFACTS (so visiting a Hut reveals something awesome!)
+        // 9b2. Place linked Hut of the Magi -> Eye of the Magi pairs (respecting Building Selector & PvP symmetry!):
+        //      Eyes target real Major/Relic artifacts (Tier >= 3), Border Gates, or Obelisks!
         if (IsLandmarkEnabled(opts.EnabledBuildings, "Magi Hut & Eye") && tpl.Zones.Count >= 2)
         {
+            var highTierArtIds = H4ArtifactCatalog.All.Where(a => a.Tier >= 3).Select(a => a.ArtifactId).ToHashSet();
             var magiTargets = map.Objects
-                .Where(o => o.Z == 0 && o is H4AlignedObject ao && (ao.TypeName is "border_gate" or "obelisk" || (ao.TypeName == "artifact" && ao.SubTypeId >= 180)))
+                .Where(o => o.Z == 0 && o is H4AlignedObject ao && (ao.TypeName is "border_gate" or "obelisk" || (ao.TypeName == "artifact" && highTierArtIds.Contains(ao.SubTypeId))))
                 .Select(o => (o.X, o.Y))
                 .OrderBy(_ => rng.Next())
                 .ToList();
 
-            int magiPairs = Math.Min(2, Math.Min(tpl.Zones.Count, magiTargets.Count));
+            var hutZones = balance.EnforceBalance
+                ? tpl.Zones.Where(z => z.Type == ZoneType.PlayerStart).ToList()
+                : tpl.Zones.Take(2).ToList();
+            int magiPairs = Math.Min(6, Math.Min(hutZones.Count, magiTargets.Count));
             for (int mp = 0; mp < magiPairs; mp++)
             {
-                var hutZone = tpl.Zones[mp];
+                var hutZone = hutZones[mp];
                 var hzc = zoneCenters[hutZone.Id];
                 var target = magiTargets[mp];
-                // Find a free tile right next to the rich landmark for the Eye of the Magi
+                // Find a free dry tile right next to the rich landmark for the Eye of the Magi
                 (int X, int Y)? eyeSpot = null;
                 for (int rad = 1; rad <= 4 && eyeSpot == null; rad++)
                 for (int dy = -rad; dy <= rad && eyeSpot == null; dy++)
                 for (int dx = -rad; dx <= rad && eyeSpot == null; dx++)
                 {
                     int ex = target.X + dx, ey = target.Y + dy;
-                    if (geom.IsInsideWithMargin(ex, ey, 5) && !occupied[ex, ey] && !blocked[ex, ey] && !roadMask[ex, ey])
+                    if (geom.IsInsideWithMargin(ex, ey, 5) && !occupied[ex, ey] && !blocked[ex, ey] && !roadMask[ex, ey]
+                        && geom.GetTile(layer, ex, ey).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
                         eyeSpot = (ex, ey);
                 }
 
@@ -3141,7 +3389,7 @@ public sealed partial class H4MapGenerator
             }
         }
 
-        // 9c. Underground Level (Z=1) + paired Subterranean Gates + Secret Portal Vaults!
+        // 9c. Underground Level (Z=1) + paired Subterranean Gates + non-colliding Secret Portal Vaults!
         if (tpl.HasUnderground && map.Layers.Count >= 2)
         {
             bool useSepUg = opts.Underground?.UseSeparateSliders == true;
@@ -3149,64 +3397,54 @@ public sealed partial class H4MapGenerator
             double ugArtifact = useSepUg ? opts.Underground!.ArtifactMultiplier : opts.ArtifactMultiplier;
             double ugGuard    = useSepUg ? opts.Underground!.GuardMultiplier    : opts.GuardMultiplier;
             double ugDecor    = useSepUg ? opts.Underground!.DecorDensity       : opts.DecorDensity;
+            bool allowUgTown  = opts.NeutralTownsOverride != 0;
             GenerateUndergroundLayer(
                 map, map.Layers[1], geom, tpl, zoneCenters, zoneCells,
                 occupied, blocked, roadMask, isBorder,
                 antiSteal, ugTreasure, ugArtifact, ugGuard, ugDecor,
                 opts.AllowedArtifactIds, opts.EnabledBuildings, isEquiProfile,
-                opts.WanderingArmies, tpl.EnablePortals, opts.UndergroundStyle, rng, ref roadsPlaced, ref guardsPlaced);
+                opts.WanderingArmies, tpl.EnablePortals, opts.UndergroundStyle, rng, ref roadsPlaced, ref guardsPlaced,
+                minUnusedGatewayChannel: nextGatewayChannel,
+                allowNeutralTown: allowUgTown,
+                biomeMatchedTowns: opts.BiomeMatchedTowns,
+                spawnWeights: sharedSpawnWeights);
         }
 
         // === MULTI-PASS POST-GENERATION POLISH ===
-        // Pass 1: Smooth coastlines by eliminating 1-tile water fingers (cardWater <= 1) and 1-tile land spikes (cardWater >= 3)
-        //         whose 3-sided shore masks HoMM 4's shoreline tileset cannot blend cleanly!
-        for (int iter = 0; iter < 3; iter++)
-        {
-            var flipToLand = new List<(int X, int Y, H4Terrain NewT)>();
-            var flipToWater = new List<(int X, int Y)>();
-            foreach (var (cx, cy) in geom.EnumerateAllCells())
-            {
-                var t = geom.GetTile(layer, cx, cy).Terrain;
-                if (t == H4Terrain.WaterRiver) continue;
-                bool isLakeOrSea = t is H4Terrain.WaterShallow or H4Terrain.WaterDeep;
-                int cardWater = 0;
-                H4Terrain sampleLand = H4Terrain.GrassLush;
-                foreach (var (dx, dy) in H4GridGeometry.Dirs4)
-                {
-                    int nx = cx + dx, ny = cy + dy;
-                    if (!geom.IsInside(nx, ny)) continue;
-                    var nt = geom.GetTile(layer, nx, ny).Terrain;
-                    if (nt is H4Terrain.WaterShallow or H4Terrain.WaterDeep or H4Terrain.WaterRiver)
-                        cardWater++;
-                    else
-                        sampleLand = nt;
-                }
-                if (isLakeOrSea && cardWater <= 1)
-                    flipToLand.Add((cx, cy, sampleLand));
-                else if (!isLakeOrSea && !blocked[cx, cy] && !occupied[cx, cy] && !roadMask[cx, cy] && cardWater >= 3)
-                    flipToWater.Add((cx, cy));
-            }
-            foreach (var (fx, fy, lt) in flipToLand) geom.GetTile(layer, fx, fy).Terrain = lt;
-            foreach (var (fx, fy) in flipToWater) geom.GetTile(layer, fx, fy).Terrain = H4Terrain.WaterShallow;
-        }
+        // (Coastline smoothing was already applied cleanly BEFORE water objects/shipyards/boats!)
 
-        // Pass 2: Bridge & River Flow Clearance — remove any stray decorative rock/tree/mountain blocking a bridge or river!
-        var bridgeCells = new HashSet<(int X, int Y)>();
+        // Pass 2: Bridge & River Flow Clearance — remove stray decorative rock/tree/mountain blocking a bridge or river
+        //         AND clear blocked[,] on freed dry tiles so Pass 5 BFS never hits phantom blocked tiles!
+        var bridgeClearCells = new HashSet<(int X, int Y)>(bridgeWalkable);
         foreach (var o in map.Objects)
             if (o is H4AlignedObject ao && ao.TypeName == "bridge")
-                bridgeCells.Add((ao.X, ao.Y));
+                bridgeClearCells.Add((ao.X, ao.Y));
 
         map.Objects.RemoveAll(o =>
         {
             if (o.Z != 0 || o is not H4AlignedObject ao || ao.TypeName != "decorative") return false;
             if (!geom.IsInside(ao.X, ao.Y)) return true;
             var t = geom.GetTile(layer, ao.X, ao.Y).Terrain;
+            bool remove = false;
             if (t == H4Terrain.WaterRiver && ao.SubTypeName is "mountain" or "rock" or "tree" or "shrub")
-                return true;
-            foreach (var bc in bridgeCells)
-                if (Math.Abs(ao.X - bc.X) <= 2 && Math.Abs(ao.Y - bc.Y) <= 2)
-                    return true;
-            return false;
+                remove = true;
+            else
+            {
+                foreach (var bc in bridgeClearCells)
+                {
+                    if (Math.Abs(ao.X - bc.X) <= 2 && Math.Abs(ao.Y - bc.Y) <= 2)
+                    {
+                        remove = true;
+                        break;
+                    }
+                }
+            }
+            if (remove && t is not (H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver))
+            {
+                blocked[ao.X, ao.Y] = false;
+                occupied[ao.X, ao.Y] = false;
+            }
+            return remove;
         });
 
         // Pass 3: Guarantee NO road is ever painted on top of water/river tiles (roads stop cleanly at riverbanks & connect via bridges!)
@@ -3217,7 +3455,7 @@ public sealed partial class H4MapGenerator
                 rt.Road = H4Road.None;
         }
 
-        // Pass 4: Fair Start Equalization — top up any PlayerStart zone that rolled significantly fewer objects than others
+        // Pass 4: Fair Start Equalization — top up PlayerStart zones when balanced/symmetric (strictly honoring ArtifactMultiplier & AllowedArtifacts!)
         var startZones = tpl.Zones.Where(z => z.Type == ZoneType.PlayerStart).ToList();
         var startObjCounts = new Dictionary<int, int>();
         foreach (var sz in startZones) startObjCounts[sz.Id] = 0;
@@ -3228,56 +3466,74 @@ public sealed partial class H4MapGenerator
             int zid = zoneGrid[o.X, o.Y];
             if (startObjCounts.ContainsKey(zid)) startObjCounts[zid]++;
         }
-        if (startObjCounts.Count >= 2)
+        bool isAsymOrSiege = tpl.Name.Contains("Asymmetric", StringComparison.OrdinalIgnoreCase)
+            || tpl.Name.Contains("Асимметрия", StringComparison.OrdinalIgnoreCase)
+            || tpl.Name.Contains("Siege", StringComparison.OrdinalIgnoreCase)
+            || tpl.Name.Contains("Осада", StringComparison.OrdinalIgnoreCase);
+        if (startObjCounts.Count >= 2 && (balance.EnforceBalance || !isAsymOrSiege))
         {
+            var fairPool = RmgSpawnWeights.Apply(H4ObjectCatalog.ClusterPickups, sharedSpawnWeights.Pickups)
+                .Where(p => hasAnyAllowedArtifact || p.TypeName is not ("random_artifact" or "magic_gem"))
+                .ToArray();
+            int fairW = fairPool.Sum(p => p.Weight);
             int maxStart = startObjCounts.Values.Max();
             foreach (var sz in startZones)
             {
                 int deficit = maxStart - startObjCounts[sz.Id];
                 int toAdd = Math.Min(4, deficit / 3);
-                if (toAdd <= 0 || !zoneCells.TryGetValue(sz.Id, out var scells) || !townGates.TryGetValue(sz.Id, out var sgate)) continue;
+                if (toAdd <= 0 || fairW <= 0 || !zoneCells.TryGetValue(sz.Id, out var scells) || !townGates.TryGetValue(sz.Id, out var sgate)) continue;
                 for (int k = 0; k < toAdd; k++)
                 {
                     if (TryFindZoneCellSpot(geom, scells, occupied, blocked, roadMask, isBorder, sgate.X, sgate.Y, 6, 1, 1, pad: 1, rng, out var bonusSpot))
                     {
-                        var pickBp = H4ObjectCatalog.ClusterPickups[rng.Next(H4ObjectCatalog.ClusterPickups.Length)];
-                        map.Objects.Add(H4ObjectCatalog.Instantiate(pickBp, bonusSpot.X, bonusSpot.Y));
+                        var pickBp = PickWeighted(fairPool, fairW, rng);
+                        var bTer = geom.GetTile(layer, bonusSpot.X, bonusSpot.Y).Terrain;
+                        if (pickBp.TypeName == "random_artifact")
+                            map.Objects.Add(H4ObjectCatalog.CreateLoreArtifact(bTer, null, 1, 2, opts.AllowedArtifactIds, rng, bonusSpot.X, bonusSpot.Y, z: 0, isEquilibris: isEquiProfile));
+                        else
+                            map.Objects.Add(H4ObjectCatalog.Instantiate(pickBp, bonusSpot.X, bonusSpot.Y));
                         occupied[bonusSpot.X, bonusSpot.Y] = true;
+                        if (antiSteal)
+                        {
+                            var fProg = GetDistanceProgression(bonusSpot.X, bonusSpot.Y, sz.Type);
+                            int fgVal = Math.Clamp((int)Math.Round(pickBp.Value * Math.Clamp(opts.GuardMultiplier, 0.25, 5.0) * fProg.GuardScale), 450, fProg.MaxGuardCap);
+                            map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, bonusSpot.X, bonusSpot.Y, fgVal, bTer));
+                            guardsPlaced++;
+                        }
                         startObjCounts[sz.Id]++;
                     }
                 }
             }
         }
 
-        // Pass 4b: Artifact & Pickup Mountain/Rock Clearance (BOTH Z=0 and Z=1!)
-        // Guarantees ZERO artifacts, chests, or resource piles ever clip visually or physically into mountains, rocks, or cave walls!
-        ResolveLootObstacleClearance(map, geom, blocked);
+        // Pass 4b: Artifact, Chest & Pickup Mountain/Rock Clearance (BOTH Z=0 and Z=1!)
+        ResolveLootObstacleClearance(map, geom, blocked, zoneGrid, antiSteal);
 
-        // Pass 5: BFS Unreachable Object Rescue/Prune (removes any stray objects trapped inside sealed mountain pockets!)
+        // Pass 5: BFS Unreachable Object Rescue/Prune (crosses ALL bridges via bridgeWalkable, boats, portals, and underground gates!)
         var playerStartGates = tpl.Zones
             .Where(z => z.Type == ZoneType.PlayerStart && townGates.ContainsKey(z.Id))
             .Select(z => townGates[z.Id])
             .ToList();
-        RescueOrPruneUnreachableObjects(map, layer, geom, blocked, playerStartGates, isOceanMap);
+        var reachableMask = RescueOrPruneUnreachableObjects(map, layer, geom, blocked, playerStartGates, isOceanMap, bridgeWalkable);
 
-        // Pass 6: Curated Sparse Dynamic Random Events (Pandora's Boxes, Living Decor, Organic Bomb Backdoors & World Couriers!)
+        // Pass 6: Curated Sparse Dynamic Random Events (ONLY on guaranteed-reachable tiles!)
         if (opts.EnableRandomEvents)
-            PopulateRandomEventsAndPandorasBoxes(map, layer, geom, tpl, occupied, blocked, roadMask, isBorder, townCentersForElevation, placedMicroInfos, opts, rng);
+            PopulateRandomEventsAndPandorasBoxes(map, layer, geom, tpl, occupied, blocked, roadMask, isBorder, townCentersForElevation, placedMicroInfos, opts, rng, reachableMask);
 
         // Pass 6a: Living World Events ("Month / Week of ...") — atmospheric global economy/realm timed events
         if (opts.EnableWorldWeeks)
             PopulateWorldWeekEvents(map, opts, rng);
 
-        // Pass 6b: Independent Month-2 Dynamic Victory Condition (always honors VictoryMode even when Random Events are OFF!)
+        // Pass 6b: Independent Month-2 Dynamic Victory Condition (ONLY on guaranteed-reachable tiles!)
         if (opts.VictoryMode != DynamicVictoryMode.ClassicOnly)
-            PopulateDynamicVictoryCondition(map, layer, geom, tpl, occupied, blocked, roadMask, isBorder, townCentersForElevation, opts, rng);
+            PopulateDynamicVictoryCondition(map, layer, geom, tpl, occupied, blocked, roadMask, isBorder, townCentersForElevation, opts, rng, reachableMask);
 
-        // 10. Apply TerrainOverlays, RoadOverlays (seamlessly extending roads into bridge ramps!), and Rolling Elevation
-        H4AutoTiler.ApplyAll(layer, geom, rng, townCentersForElevation, bridgeSpots);
+        // 10. Apply TerrainOverlays, RoadOverlays (using ONLY exact bridgeWalkable tiles — zero 3x3 halo bloat!)
+        H4AutoTiler.ApplyAll(layer, geom, rng, townCentersForElevation, bridgeWalkable);
 
-        // 11. BFS Connectivity Verification & 100-Point Map Quality Scorecard
+        // 11. Full-Connectivity Verification (honoring bridges, ships, portals & underground!) & 100-Point Map Quality Scorecard
         var allGates = townGates.Values.ToList();
-        int reachableTowns = allGates.Count > 0 ? CountReachablePoints(geom, blocked, allGates[0], allGates) : 0;
+        int reachableTowns = allGates.Count(g => geom.IsInside(g.X, g.Y) && reachableMask[g.X, g.Y]);
 
         int score = 0;
         // (a) Reachability (40 pts)
@@ -3447,12 +3703,12 @@ public sealed partial class H4MapGenerator
 
     private static (string Alignment, string DefRight, string DefLeft, H4AlignmentMask Mask) PickBiomeNativeTown(H4Terrain terrain, Random rng) => terrain switch
     {
-        H4Terrain.GrassLush => H4ObjectCatalog.Towns[0], // Life (Haven)
-        H4Terrain.GrassDry  => H4ObjectCatalog.Towns[4], // Nature (Preserve)
-        H4Terrain.Snow or H4Terrain.Ice => H4ObjectCatalog.Towns[1], // Order (Academy)
-        H4Terrain.SwampDeep or H4Terrain.SwampShallow => H4ObjectCatalog.Towns[3], // Chaos (Asylum)
-        H4Terrain.VolcanicHot or H4Terrain.VolcanicCool => H4ObjectCatalog.Towns[2], // Death (Necropolis)
-        H4Terrain.RoughRocky or H4Terrain.RoughSunBaked or H4Terrain.SandDesert or H4Terrain.SandBeach or H4Terrain.Dirt or H4Terrain.DirtMossy
+        H4Terrain.GrassLush or H4Terrain.FieldOfGlory => H4ObjectCatalog.Towns[0], // Life (Haven)
+        H4Terrain.GrassDry or H4Terrain.MagicGarden or H4Terrain.FieldOfLife => H4ObjectCatalog.Towns[4], // Nature (Preserve)
+        H4Terrain.Snow or H4Terrain.Ice or H4Terrain.MagicPlains or H4Terrain.EnchantedStone => H4ObjectCatalog.Towns[1], // Order (Academy)
+        H4Terrain.SwampDeep or H4Terrain.SwampShallow or H4Terrain.ScorchedEarth => H4ObjectCatalog.Towns[3], // Chaos (Asylum)
+        H4Terrain.VolcanicHot or H4Terrain.VolcanicCool or H4Terrain.CursedGround or H4Terrain.SubterraneanRock => H4ObjectCatalog.Towns[2], // Death (Necropolis)
+        H4Terrain.RoughRocky or H4Terrain.RoughSunBaked or H4Terrain.SandDesert or H4Terrain.SandBeach or H4Terrain.Dirt or H4Terrain.DirtMossy or H4Terrain.SubterraneanDirt
             => H4ObjectCatalog.Towns[5], // Might (Stronghold)
         _ => H4ObjectCatalog.Towns[rng.Next(H4ObjectCatalog.Towns.Length)]
     };
@@ -3524,10 +3780,12 @@ public sealed partial class H4MapGenerator
         return items[^1];
     }
 
-    private static void ResolveLootObstacleClearance(H4Map map, H4GridGeometry geom, bool[,] surfBlocked)
+    private static void ResolveLootObstacleClearance(H4Map map, H4GridGeometry geom, bool[,] surfBlocked, int[,]? zoneGrid = null, bool antiSteal = false)
     {
         int size = geom.Size;
         var toRemove = new HashSet<H4MapObject>();
+        var bankFootprints = H4ObjectCatalog.CreatureBanks.ToDictionary(b => b.DefName, b => (b.Width, b.Height), StringComparer.OrdinalIgnoreCase);
+        var powerUpFootprints = H4ObjectCatalog.PowerUpBuildings.ToDictionary(b => b.DefName, b => (b.Width, b.Height), StringComparer.OrdinalIgnoreCase);
 
         for (int z = 0; z < map.Layers.Count; z++)
         {
@@ -3546,16 +3804,19 @@ public sealed partial class H4MapGenerator
                 }
             }
 
-            static bool IsLootObject(H4MapObject o) => o switch
+            // Land loot objects (including Treasure Chest / Backpack / Mage's Chest with TypeName == "treasure",
+            // excluding water-based Sea Chests!)
+            static bool IsLandLootObject(H4MapObject o) => o switch
             {
                 H4MaterialPileObject => true,
+                H4AlignedObject ao when ao.TypeName == "treasure" && ao.SubTypeName != "sea_chest" => true,
                 H4AlignedObject ao when ao.TypeName is "artifact" or "random_artifact" or "magic_gem"
-                    or "treasure_chest" or "campfire" or "skeleton" or "corpse" => true,
+                    or "medicine_wagon" or "campfire" or "corpse" => true,
                 H4AlignedObject ao when ao.TypeId == 4 => true,
                 _ => false
             };
 
-            // Mark mountain, rock, wall, and large building footprints so pickups NEVER clip into them!
+            // Mark mountain, rock, wall, and ALL multi-tile building footprints so pickups NEVER clip into them!
             foreach (var o in map.Objects)
             {
                 if (o.Z != z || !geom.IsInside(o.X, o.Y)) continue;
@@ -3571,19 +3832,21 @@ public sealed partial class H4MapGenerator
                         || def.Contains("mesa", StringComparison.OrdinalIgnoreCase)
                         || def.Contains("cliff", StringComparison.OrdinalIgnoreCase);
                     bool isRockOrWall = isMountain
-                        || ao.TypeName == "system_object"
                         || sub.Contains("rock", StringComparison.OrdinalIgnoreCase)
                         || sub.Contains("wall", StringComparison.OrdinalIgnoreCase)
                         || def.Contains("rock", StringComparison.OrdinalIgnoreCase)
                         || def.Contains("boulder", StringComparison.OrdinalIgnoreCase)
                         || def.Contains("lava", StringComparison.OrdinalIgnoreCase)
-                        || def.Contains("cavern", StringComparison.OrdinalIgnoreCase)
                         || def.Contains("geyser", StringComparison.OrdinalIgnoreCase)
                         || def.Contains("cracks", StringComparison.OrdinalIgnoreCase)
                         || def.Contains("tree", StringComparison.OrdinalIgnoreCase);
 
                     if (isMountain)
-                        MarkRect(hazard, size, ao.X - 2, ao.Y - 2, ao.X + 2, ao.Y + 2);
+                        // HoMM 4 mountains extend in +X, +Y from anchor (up to 5x5 / 6x5)
+                        MarkRect(hazard, size, ao.X - 1, ao.Y - 1, ao.X + 4, ao.Y + 4);
+                    else if (ao.TypeName == "system_object")
+                        // Underground cave edge walls occupy their exact cell (don't inflate +-1 into narrow 2-tile corridors!)
+                        hazard[ao.X, ao.Y] = true;
                     else if (isRockOrWall)
                         MarkRect(hazard, size, ao.X - 1, ao.Y - 1, ao.X + 1, ao.Y + 1);
                     continue;
@@ -3596,34 +3859,72 @@ public sealed partial class H4MapGenerator
                         MarkRect(hazard, size, o.X - 1, o.Y - 1, o.X + 6, o.Y + 6);
                         break;
                     case H4MineObject or H4AbandonedMineObject:
-                        MarkRect(hazard, size, o.X, o.Y, o.X + 2, o.Y + 1);
-                        break;
-                    case H4DwellingObject or H4RandomDwellingObject or H4ShipyardObject or H4SubterraneanGateObject or H4PortalObject:
                         MarkRect(hazard, size, o.X, o.Y, o.X + 2, o.Y + 2);
+                        break;
+                    case H4DwellingObject or H4RandomDwellingObject or H4ShipyardObject:
+                        MarkRect(hazard, size, o.X, o.Y, o.X + 2, o.Y + 2);
+                        break;
+                    case H4SubterraneanGateObject or H4PortalObject or H4ShrineObject or H4RandomShrineObject
+                         or H4SchoolObject or H4ConservatoryObject or H4PrisonObject or H4SeersHutObject
+                         or H4LighthouseObject or H4WeeklyGeneratorObject:
+                        MarkRect(hazard, size, o.X, o.Y, o.X + 1, o.Y + 1);
+                        break;
+                    case H4GarrisonObject gar:
+                        if (gar.FaceRight) MarkRect(hazard, size, o.X, o.Y, o.X, o.Y + 2);
+                        else MarkRect(hazard, size, o.X, o.Y, o.X + 2, o.Y);
+                        break;
+                    case H4AlignedObject ao2 when ao2.TypeName == "creature_bank":
+                    {
+                        var (bw, bh) = bankFootprints.TryGetValue(ao2.DefName ?? "", out var sz) ? sz : (3, 3);
+                        MarkRect(hazard, size, o.X, o.Y, o.X + bw - 1, o.Y + bh - 1);
+                        break;
+                    }
+                    case H4AlignedObject ao3 when powerUpFootprints.TryGetValue(ao3.DefName ?? "", out var psz):
+                        MarkRect(hazard, size, o.X, o.Y, o.X + psz.Width - 1, o.Y + psz.Height - 1);
                         break;
                 }
             }
 
-            // Index armies by (X, Y) so anti-steal guards move cleanly alongside any rescued artifact/pickup!
+            // Index neutral armies by (X, Y) so guards move cleanly alongside any rescued artifact/pickup!
             var armiesByCell = new Dictionary<(int X, int Y), List<H4ArmyObject>>();
             foreach (var o in map.Objects)
             {
-                if (o.Z != z || o is not H4ArmyObject army) continue;
+                if (o.Z != z || o is not H4ArmyObject army || army.Owner != H4PlayerColor.Neutral || army.HasHero) continue;
                 var key = (army.X, army.Y);
                 if (!armiesByCell.TryGetValue(key, out var list))
                     armiesByCell[key] = list = new List<H4ArmyObject>();
                 list.Add(army);
             }
 
+            // Helper: ensures we never teleport loot across a wall/barrier (e.g. out of a walled mini-biome or across cave stone!)
+            bool HasClearLocalLine(int x0, int y0, int x1, int y1)
+            {
+                int steps = Math.Max(Math.Abs(x1 - x0), Math.Abs(y1 - y0));
+                if (steps <= 1) return true;
+                for (int s = 1; s < steps; s++)
+                {
+                    int mx = (int)Math.Round(x0 + (x1 - x0) * (double)s / steps);
+                    int my = (int)Math.Round(y0 + (y1 - y0) * (double)s / steps);
+                    if (!geom.IsInside(mx, my)) return false;
+                    var mt = geom.GetTile(layer, mx, my);
+                    if (mt.CaveStone != H4CaveStone.None || mt.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver)
+                        return false;
+                    if (z == 0 && surfBlocked[mx, my])
+                        return false;
+                }
+                return true;
+            }
+
             foreach (var o in map.Objects)
             {
-                if (o.Z != z || !IsLootObject(o) || !geom.IsInside(o.X, o.Y)) continue;
+                if (o.Z != z || !IsLandLootObject(o) || !geom.IsInside(o.X, o.Y)) continue;
                 bool isClipped = hazard[o.X, o.Y] || (z == 0 && surfBlocked[o.X, o.Y]);
                 if (!isClipped) continue;
 
-                // Spiral outward to find the nearest clean, open, dry tile outside all mountain/rock footprints!
+                int origZone = (z == 0 && zoneGrid != null) ? zoneGrid[o.X, o.Y] : -1;
+                // Spiral outward (up to rad 6) to find nearest clean, open, dry tile in the SAME zone without crossing walls!
                 (int X, int Y)? safeSpot = null;
-                for (int rad = 1; rad <= 9 && safeSpot == null; rad++)
+                for (int rad = 1; rad <= 6 && safeSpot == null; rad++)
                 for (int dy = -rad; dy <= rad && safeSpot == null; dy++)
                 for (int dx = -rad; dx <= rad && safeSpot == null; dx++)
                 {
@@ -3632,9 +3933,11 @@ public sealed partial class H4MapGenerator
                     if (!geom.IsInsideWithMargin(nx, ny, 5)) continue;
                     if (hazard[nx, ny] || taken[nx, ny]) continue;
                     if (z == 0 && surfBlocked[nx, ny]) continue;
+                    if (origZone >= 0 && zoneGrid![nx, ny] != origZone) continue;
                     var nt = geom.GetTile(layer, nx, ny);
                     if (nt.Road != H4Road.None || nt.CaveStone != H4CaveStone.None) continue;
                     if (nt.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
+                    if (rad > 2 && !HasClearLocalLine(o.X, o.Y, nx, ny)) continue;
                     safeSpot = (nx, ny);
                 }
 
@@ -3646,17 +3949,41 @@ public sealed partial class H4MapGenerator
                     taken[sp.X, sp.Y] = true;
                     if (armiesByCell.TryGetValue((oldX, oldY), out var guards))
                     {
-                        foreach (var g in guards)
-                        {
-                            g.X = sp.X;
-                            g.Y = sp.Y;
-                        }
+                        foreach (var g in guards) { g.X = sp.X; g.Y = sp.Y; }
                         armiesByCell.Remove((oldX, oldY));
+                    }
+                    else if (!antiSteal)
+                    {
+                        // Also relocate adjacent non-anti-steal guard standing at (oldX+1, oldY+1) or (oldX, oldY+1)
+                        foreach (var (gdx, gdy) in new[] { (1, 1), (0, 1) })
+                        {
+                            var gk = (oldX + gdx, oldY + gdy);
+                            if (armiesByCell.TryGetValue(gk, out var adjGuards))
+                            {
+                                int ngX = sp.X + gdx, ngY = sp.Y + gdy;
+                                if (geom.IsInside(ngX, ngY) && !hazard[ngX, ngY] && !taken[ngX, ngY] && !(z == 0 && surfBlocked[ngX, ngY]))
+                                {
+                                    foreach (var g in adjGuards) { g.X = ngX; g.Y = ngY; }
+                                    taken[ngX, ngY] = true;
+                                }
+                                else
+                                {
+                                    foreach (var g in adjGuards) { g.X = sp.X; g.Y = sp.Y; }
+                                }
+                                armiesByCell.Remove(gk);
+                                break;
+                            }
+                        }
                     }
                 }
                 else
                 {
                     toRemove.Add(o);
+                    if (armiesByCell.TryGetValue((o.X, o.Y), out var orphanGuards))
+                    {
+                        foreach (var g in orphanGuards) toRemove.Add(g);
+                        armiesByCell.Remove((o.X, o.Y));
+                    }
                 }
             }
         }

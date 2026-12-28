@@ -128,11 +128,11 @@ public static class H4AutoTiler
             // is applied in ApplyBiomeMicroRelief after zone terrains are painted!
             foreach (var (fx, fy) in flatCenters)
             {
-                double dx = vx - fx, dy = vy - fy;
+                double dx = vx - (fx + 2.5), dy = vy - (fy + 2.5);
                 double dist = Math.Sqrt(dx * dx + dy * dy);
-                if (dist < 11.0)
+                if (dist < 13.0)
                 {
-                    double blend = dist / 11.0;
+                    double blend = Math.Clamp((dist - 4.5) / 8.5, 0.0, 1.0);
                     blend = blend * blend * (3.0 - 2.0 * blend);
                     h = 22.0 * (1.0 - blend) + h * blend;
                 }
@@ -171,7 +171,7 @@ public static class H4AutoTiler
     /// are strictly at a single flat waterLevel (0 for sea/lowland lakes, e.g. 72 for a highland plateau lake)
     /// — zero sloped water!
     /// </summary>
-    public static void FlattenWaterVertices(H4TerrainLayer layer, H4GridGeometry geom, bool[,] isWater, byte waterLevel = 0)
+    public static void FlattenWaterVertices(H4TerrainLayer layer, H4GridGeometry geom, bool[,] isWater, byte waterLevel = 0, double[,]? tileHeight = null)
     {
         int size = geom.Size;
         int half = size / 2;
@@ -215,6 +215,8 @@ public static class H4AutoTiler
                     t = t * t * (3.0 - 2.0 * t);
                     elev[idx] = (byte)Math.Round(waterLevel * (1.0 - t) + elev[idx] * t);
                 }
+                if (tileHeight != null && geom.IsInside(vx, vy))
+                    tileHeight[vx, vy] = elev[idx];
                 idx++;
             }
         }
@@ -299,16 +301,18 @@ public static class H4AutoTiler
             int tx = Math.Clamp(vx, 0, size - 1), ty = Math.Clamp(vy, 0, size - 1);
             if (!geom.IsInside(tx, ty) || isWater[tx, ty]) return 0.0;
 
-            // Keep flat around towns & water
+            // Keep flat around full 6x6 towns (centered at fx+2.5, fy+2.5) & water
             double flatFactor = 1.0;
             foreach (var (fx, fy) in flatCenters)
             {
-                double dist = Math.Sqrt((vx - fx) * (vx - fx) + (vy - fy) * (vy - fy));
-                if (dist < 10.0) flatFactor = Math.Min(flatFactor, Math.Clamp((dist - 5.0) / 5.0, 0.0, 1.0));
+                double dx = vx - (fx + 2.5), dy = vy - (fy + 2.5);
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                if (dist < 12.0) flatFactor = Math.Min(flatFactor, Math.Clamp((dist - 7.0) / 5.0, 0.0, 1.0));
             }
             if (flatFactor <= 0.01) return 0.0;
 
             var ter = geom.GetTile(layer, tx, ty).Terrain;
+            if (ter == H4Terrain.WaterRiver) return 0.0;
             if (ter is H4Terrain.SwampDeep or H4Terrain.SwampShallow)
             {
                 // Swamps are flat lowlands — gently pull any stray hills down toward flat marsh level (18)!

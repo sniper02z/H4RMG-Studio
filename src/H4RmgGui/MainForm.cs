@@ -12,7 +12,7 @@ namespace H4RmgGui;
 /// </summary>
 public sealed class MainForm : Form
 {
-    public const string AppVersion = "v1.24";
+    public const string AppVersion = "v1.25";
     private readonly ComboBox _cmbLanguage;
     private readonly ComboBox _cmbProfile;
     private readonly TextBox _txtDataDir;
@@ -40,8 +40,8 @@ public sealed class MainForm : Form
     private readonly Label _lblStats;
     private readonly Label _lblLegend;
 
-    private readonly Dictionary<string, RmgTemplate> _builtIns = RmgTemplates.GetAllBuiltInTemplates();
     private readonly List<(Control Ctrl, string Ru, string En)> _i18nControls = new();
+    private string _lastAutoTitle = "";
     private readonly FineTuningState _tuning = new();
     private readonly ScriptsState _scripts = new();
     private readonly AlliancesState _alliances = new();
@@ -225,6 +225,9 @@ public sealed class MainForm : Form
 
         _cmbPlayerCount.SelectedIndexChanged += (_, _) =>
         {
+            _alliances.EnsureValid(SelectedPlayerCount);
+            if (SelectedPlayerCount >= 5 && _cmbMapSize.SelectedIndex == 0)
+                _cmbMapSize.SelectedIndex = 1; // 5-6 players cannot fit 11+ zones on Small (76x76)
             UpdateAlliancesButtonText();
             OnTemplateChanged();
         };
@@ -824,7 +827,12 @@ public sealed class MainForm : Form
     private void OnTemplateChanged()
     {
         var tpl = GetSelectedBaseTemplate();
-        _txtTitle.Text = tpl.Name;
+        // Preserve user-typed custom map title; only auto-fill when empty or still matching previous auto-title
+        if (string.IsNullOrWhiteSpace(_txtTitle.Text) || _txtTitle.Text.Trim() == _lastAutoTitle)
+        {
+            _txtTitle.Text = tpl.Name;
+            _lastAutoTitle = tpl.Name;
+        }
         UpdateSummaryLabel();
     }
 

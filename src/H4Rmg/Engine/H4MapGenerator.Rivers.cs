@@ -277,6 +277,7 @@ public sealed partial class H4MapGenerator
             {
                 int nx = rx + dx, ny = ry + dy;
                 if (!geom.IsInsideWithMargin(nx, ny, 5)) continue;
+                if (InsideAnyTownBox(nx, ny, pad: 2)) continue;
                 var nt = geom.GetTile(layer, nx, ny);
                 if (nt.Terrain is H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep) continue;
                 int riverNb = 0;
@@ -309,10 +310,28 @@ public sealed partial class H4MapGenerator
             Orientation = bp.Orientation,
             Owner = H4PlayerColor.Neutral
         });
-        // Exact mine footprints from adv_object.mine.*.h4d:
-        // Right-facing mines are 3x2 ([x..x+2] x [y..y+1]), Alchemists Lab is 2x2 ([x..x+1] x [y..y+1])
-        int mw = bp.Orientation == "right" ? 3 : 2;
-        int mh = 2;
+        // Exact mine footprints verified from adv_object.mine.*.h4d:
+        // - Sawmill R (1) & Ore Pit R (2): 2X x 3Y ([x..x+1] x [y..y+2]), entrance (x+2, y+1)
+        // - Gold R (0) & Gem R (6):        1X x 2Y ([x]      x [y..y+1]), entrance (x+1, y+1)
+        // - Crystal R (3) & Sulfur R (4):  2X x 2Y ([x..x+1] x [y..y+1]), entrance (x+2, y+1)
+        // - Alchemist's Lab (5, left):     2X x 2Y ([x..x+1] x [y..y+1]), entrance (x,   y+2)
+        int mw, mh;
+        if (bp.Orientation != "right")
+        {
+            mw = 2; mh = 2;
+        }
+        else if (bp.SubTypeId is 0 or 6)
+        {
+            mw = 1; mh = 2;
+        }
+        else if (bp.SubTypeId is 1 or 2)
+        {
+            mw = 2; mh = 3;
+        }
+        else
+        {
+            mw = 2; mh = 2;
+        }
         MarkRect(blocked, size, x, y, x + mw - 1, y + mh - 1);
         MarkRect(occupied, size, x - 1, y - 1, x + mw, y + mh);
         int ex = bp.Orientation == "right" ? Math.Min(size - 5, x + mw) : Math.Max(4, x);
@@ -323,7 +342,7 @@ public sealed partial class H4MapGenerator
 
     private static void PlaceLakeShipyardsOrBoats(
         H4Map map, H4TerrainLayer layer, H4GridGeometry geom, bool[,] isWater,
-        bool[,] blocked, bool[,] occupied, HashSet<(int X, int Y)> waterLootPlaced, int z)
+        bool[,] blocked, bool[,] occupied, HashSet<(int X, int Y)> waterLootPlaced, int z, Random? rng = null)
     {
         int size = geom.Size;
         var visited = new bool[size, size];
@@ -370,10 +389,19 @@ public sealed partial class H4MapGenerator
                     {
                         int lx = wx + dx, ly = wy + dy;
                         if (!checkedCandidates.Add((lx, ly))) continue;
-                        if (!IsValidShipyardSpot(geom, layer, isWater, blocked, lx, ly, z, out bool faceRight, out _)) continue;
+                        if (!IsValidShipyardSpot(geom, layer, isWater, blocked, lx, ly, z, out bool faceRight, out var landEntry)) continue;
                         map.Objects.Add(new H4ShipyardObject { X = lx, Y = ly, Z = z, FaceRight = faceRight, Owner = H4PlayerColor.Neutral });
-                        MarkRect(blocked, size, lx, ly, lx + 2, ly + 2);
+                        if (faceRight)
+                        {
+                            MarkRect(blocked, size, lx, ly, lx + 2, ly + 2);
+                        }
+                        else
+                        {
+                            MarkRect(blocked, size, lx, ly, lx + 2, ly + 1);
+                            blocked[lx + 1, ly + 2] = true;
+                        }
                         MarkRect(occupied, size, lx - 1, ly - 1, lx + 3, ly + 3);
+                        blocked[landEntry.X, landEntry.Y] = false;
                         placedYard = true;
                     }
                     if (placedYard) break;
@@ -391,7 +419,9 @@ public sealed partial class H4MapGenerator
                     {
                         int lx = wx + dx, ly = wy + dy;
                         if (!geom.IsInsideWithMargin(lx, ly, 4)) continue;
-                        if (!isWater[lx, ly] && !blocked[lx, ly] && (z == 0 || geom.GetTile(layer, lx, ly).CaveStone == H4CaveStone.None))
+                        if (!isWater[lx, ly] && !blocked[lx, ly]
+                            && geom.GetTile(layer, lx, ly).Terrain != H4Terrain.WaterRiver
+                            && (z == 0 || geom.GetTile(layer, lx, ly).CaveStone == H4CaveStone.None))
                         {
                             touchesDryShore = true;
                             break;
@@ -399,7 +429,7 @@ public sealed partial class H4MapGenerator
                     }
                     if (!touchesDryShore) continue;
 
-                    map.Objects.Add(H4ObjectCatalog.CreateShip(wx, wy, z));
+                    map.Objects.Add(H4ObjectCatalog.CreateShip(wx, wy, z, rng: rng));
                     break;
                 }
             }
@@ -424,7 +454,12 @@ public sealed partial class H4MapGenerator
         {
             if (!geom.IsInsideWithMargin(px, py, 4)) return false;
             if (isWater[px, py] || blocked[px, py]) return false;
-            if (z == 1 && layer != null && geom.GetTile(layer, px, py).CaveStone != H4CaveStone.None) return false;
+            if (layer != null)
+            {
+                var tile = geom.GetTile(layer, px, py);
+                if (tile.Terrain is H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep) return false;
+                if (z == 1 && tile.CaveStone != H4CaveStone.None) return false;
+            }
             return true;
         }
         bool IsOpenWater(int px, int py) => geom.IsInsideWithMargin(px, py, 4) && isWater[px, py];
@@ -457,7 +492,7 @@ public sealed partial class H4MapGenerator
     }
 
     private static bool TryFindCoastalShipyardSpot(
-        H4GridGeometry geom, int[,] zoneGrid, bool[,] isWater, bool[,] blocked,
+        H4GridGeometry geom, H4TerrainLayer? layer, int[,] zoneGrid, bool[,] isWater, bool[,] blocked,
         int zoneId, int cx, int cy, out (int X, int Y) shipPos, out (int X, int Y) landEntry, out bool faceRight,
         bool strictShipyardFootprint = true)
     {
@@ -473,7 +508,7 @@ public sealed partial class H4MapGenerator
 
             if (strictShipyardFootprint)
             {
-                if (!IsValidShipyardSpot(geom, null, isWater, blocked, x, y, 0, out bool fr, out var entry)) continue;
+                if (!IsValidShipyardSpot(geom, layer, isWater, blocked, x, y, 0, out bool fr, out var entry)) continue;
                 double d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
                 if (d2 < bestDist)
                 {
@@ -486,8 +521,9 @@ public sealed partial class H4MapGenerator
             }
             else
             {
-                // Lighter 1-tile shore check for Lighthouses & Ferries
+                // Lighter 1-tile shore check for Lighthouses & Ferries (rejecting river mouths!)
                 if (isWater[x, y] || blocked[x, y]) continue;
+                if (layer != null && geom.GetTile(layer, x, y).Terrain == H4Terrain.WaterRiver) continue;
                 bool touchesWater = false;
                 (int X, int Y)? dryNeighbor = null;
                 foreach (var (dx, dy) in H4GridGeometry.Dirs4)
@@ -495,7 +531,7 @@ public sealed partial class H4MapGenerator
                     int nx = x + dx, ny = y + dy;
                     if (!geom.IsInside(nx, ny)) continue;
                     if (isWater[nx, ny]) touchesWater = true;
-                    else if (!blocked[nx, ny]) dryNeighbor = (nx, ny);
+                    else if (!blocked[nx, ny] && (layer == null || geom.GetTile(layer, nx, ny).Terrain != H4Terrain.WaterRiver)) dryNeighbor = (nx, ny);
                 }
                 if (!touchesWater || dryNeighbor == null) continue;
 

@@ -88,7 +88,7 @@ public static class H4ObjectCatalog
         };
     }
 
-    // All 7 Resource Veins / Deposits verified byte-for-byte from v29 Fire and Ice.h4c (TypeId = 99, "vein")
+    // All 7 Resource Veins / Deposits (WoW v29.2: TypeId = 100, "vein"; tree_of_knowledge = 99)
     public static readonly RmgMineBlueprint[] ResourceVeins =
     [
         new("mine.Vein.Gold",      0, "gold_vein",        "left", 0, 2500),
@@ -107,7 +107,7 @@ public static class H4ObjectCatalog
         {
             X = x, Y = y, Z = z,
             DefName = bp.DefName,
-            TypeId = 99, TypeName = "vein",
+            TypeId = 100, TypeName = "vein",
             SubTypeId = bp.SubTypeId, SubTypeName = bp.SubTypeName,
             SubType2Id = bp.OrientationId, SubType2Name = bp.Orientation
         };
@@ -153,19 +153,19 @@ public static class H4ObjectCatalog
         new("Imp Cache",       "creature bank.Imp Cache",       20, "creature_bank", 12, "imp_cache",      2, 2, 0, 2,  4000, 10),
         new("Faerie Ring",     "creature bank.Faerie Ring",     20, "creature_bank", 10, "faerie_ring",    2, 2, 0, 2,  4500,  8),
         new("Forest Glenn",    "creature bank.Forest Glenn",    20, "creature_bank", 16, "forest_glenn",   2, 2, 0, 2,  5500,  8),
-        new("Graveyard",       "creature bank.Graveyard",       20, "creature_bank",  4, "graveyard",      2, 2, 0, 2,  6000,  8),
-        new("Red Dwarf Mines", "creature bank.Red Dwarf Mines", 20, "creature_bank",  7, "dwarven_mines",  2, 2, 0, 2,  6500,  8),
+        new("Graveyard",       "creature bank.Graveyard",       20, "creature_bank",  4, "graveyard",      3, 3, 0, 3,  6000,  8),
+        new("Red Dwarf Mines", "creature bank.Red Dwarf Mines", 20, "creature_bank",  7, "dwarven_mines",  2, 3, 0, 3,  6500,  8),
         new("Harpy Nest",      "creature bank.Harpy Nest",      20, "creature_bank", 20, "harpy_nest",     2, 2, 0, 2,  7500,  7),
         new("Griffin Nest",    "creature bank.Griffin Nest",    20, "creature_bank",  3, "griffin_nest",   2, 2, 0, 2,  8000,  7),
-        new("Crypt",           "creature bank.Crypt",           20, "creature_bank", 19, "crypt",          2, 2, 0, 2,  8500,  7),
-        new("Ruins",           "creature bank.ruins",           20, "creature_bank", 15, "ruins",          2, 2, 0, 2,  9000,  6),
+        new("Crypt",           "creature bank.Crypt",           20, "creature_bank", 19, "crypt",          3, 3, 0, 3,  8500,  7),
+        new("Ruins",           "creature bank.ruins",           20, "creature_bank", 15, "ruins",          3, 3, 0, 3,  9000,  6),
         new("Lair",            "creature bank.Lair",            20, "creature_bank", 17, "lair",           2, 2, 0, 2,  9500,  6),
         new("Ivory Tower",     "creature bank.Ivory Tower",     20, "creature_bank",  6, "ivory_tower",    2, 2, 0, 2, 11000,  5),
-        new("Temple of Light", "creature bank.Temple",          20, "creature_bank",  9, "temple_of_light",2, 2, 0, 2, 11500,  5),
+        new("Temple of Light", "creature bank.Temple",          20, "creature_bank",  9, "temple_of_light",3, 3, 0, 3, 11500,  5),
         new("Keep",            "creature bank.Keep",            20, "creature_bank",  2, "keep",           2, 2, 0, 2, 12000,  5),
         new("Labyrinth",       "creature bank.Labyrinth",       20, "creature_bank",  8, "minotaurs_maze", 3, 2, 0, 2, 13000,  4),
-        new("Pyramid",         "creature bank.Pyramid",         20, "creature_bank",  5, "pyramid",        3, 2, 0, 2, 15000,  4),
-        new("Dragon City",     "creature bank.Dragon City",     20, "creature_bank",  1, "dragon_city",    3, 3, 0, 3, 22000,  3)
+        new("Pyramid",         "creature bank.Pyramid",         20, "creature_bank",  5, "pyramid",        3, 3, 0, 3, 15000,  4),
+        new("Dragon City",     "creature bank.Dragon City",     20, "creature_bank",  1, "dragon_city",    4, 4, 0, 4, 22000,  3)
     ];
 
     public static H4WeeklyGeneratorObject CreateWaterWheel(int x, int y, bool faceRight) => new()
@@ -211,14 +211,16 @@ public static class H4ObjectCatalog
                 ? schools.Where(s => !s.IsMagic).ToArray()
                 : schools;
         var pick = pool[rng.Next(pool.Length)];
-        byte[] mask = pick.Mask;
+        byte[] mask = pick.Mask.ToArray();
         if (experimentalSkills)
         {
-            // Beta mode: allow teaching standalone secondary branches directly (Mining, Estates, Melee, Magic sub-branches, etc.)
-            // strictly within valid HoMM 4 skill bits (never out-of-range bits >= 44!)
-            mask = pick.IsMagic
+            // Beta mode: OR secondary skill branches into the school's skill mask so every academy/hut
+            // can also teach standalone secondary branches without stripping primary skills from Libraries/Guilds!
+            byte[] extra = pick.IsMagic
                 ? [0x00, 0x00, 0x00, 0xE0, 0xFF, 0x0F]
                 : [0x00, 0x00, 0xFE, 0x1F, 0x00, 0x00];
+            for (int i = 0; i < 6; i++)
+                mask[i] |= extra[i];
         }
         return new H4SchoolObject { X = x, Y = y, Z = z, DefName = pick.Def, SubTypeId = pick.SubId, SubTypeName = pick.SubName, SkillMask = mask };
     }
@@ -360,7 +362,7 @@ public static class H4ObjectCatalog
         DesertHut,
         WetLogInn,
         BarbariansCamp,
-        new("Arena",               "power ups.Arena",                     3, "arena",                0, "",                   2, 2, -2, 1, 4000, 6),
+        new("Arena",               "power ups.Arena",                     3, "arena",                0, "",                   2, 2, -1, 2, 4000, 6),
         new("Coliseum of Might",   "power ups.arena_might",              17, "coliseum",             0, "might",              3, 2, -1, 2, 4500, 5),
         new("Coliseum of Magic",   "power ups.arena_magic",              17, "coliseum",             1, "magic",              3, 2, -1, 2, 4500, 5),
         new("Training Grounds",    "power ups.Training Grounds",         97, "training_grounds",     0, "",                   2, 2, -1, 2, 3200, 5),
@@ -374,22 +376,22 @@ public static class H4ObjectCatalog
         new("Spring of Speed",     "power ups.Spring of Speed",          31, "fountain",             1, "spring_of_speed",    1, 1, -1, 1, 1400, 4),
         // Mana Rechargers (6 verified v29)
         new("Magic Well",          "Mana Rechargers.magic well",         40, "mana_recharger",       0, "magic_well",         1, 1, -1, 1, 1200, 6),
-        new("Magic Fountain",      "Mana Rechargers.Magic Fountain",     40, "mana_recharger",       1, "fountain_of_magic",  1, 1, -1, 1, 1400, 4),
+        new("Magic Fountain",      "Mana Rechargers.Magic Fountain",     40, "mana_recharger",       1, "fountain_of_magic",  2, 2, -1, 2, 1400, 4),
         new("Magician's Pool",     "Mana Rechargers.Magician's Pool",    40, "mana_recharger",       2, "magicians_pool",     2, 2, -1, 2, 1600, 4),
         new("Scarlet Swan Lake",   "Mana Rechargers.Lake of the Scarlet Swan",40,"mana_recharger",   3, "scarlet_swan_lake",  2, 2, -1, 2, 1800, 3),
-        new("Magic Spring",        "Mana Rechargers.magic spring",       40, "mana_recharger",       4, "magic_spring",       1, 1, -1, 1, 1400, 4),
+        new("Magic Spring",        "Mana Rechargers.magic spring",       40, "mana_recharger",       4, "magic_spring",       2, 2, -1, 2, 1400, 4),
         new("Mana Vortex",         "Mana Rechargers.Mana Vortex",        40, "mana_recharger",       5, "mana_vortex",        2, 2, -1, 2, 2200, 3),
-        // Morale, Luck & Alignment Temples (10 verified v29)
-        new("Clover Field",        "moral-luck boosters.Clover Field",   16, "clover_field",         0, "",                   1, 1, -1, 1,  900, 5),
-        new("Faerie Ring (Luck)",  "moral-luck boosters.Faerie Ring",    28, "faerie_ring",          0, "",                   1, 1, -1, 1,  900, 4),
+        // Morale, Luck & Alignment Temples (10 verified v29.2: temple = TypeId 92)
+        new("Clover Field",        "moral-luck boosters.Clover Field",   16, "clover_field",         0, "",                   2, 2, -1, 2,  900, 5),
+        new("Faerie Ring (Luck)",  "moral-luck boosters.Faerie Ring",    28, "faerie_ring",          0, "",                   2, 2, -1, 2,  900, 4),
         new("Idol of Fortune",     "moral-luck boosters.Adventurers Totem",35,"idol_of_fortune",     0, "",                   1, 1, -1, 1, 1000, 5),
-        new("Luck Stone",          "moral-luck boosters.luck Stone",      7, "blattner_stone",       0, "",                   1, 1, -1, 1, 1000, 4),
+        new("Luck Stone",          "moral-luck boosters.luck Stone",      7, "blattner_stone",       0, "",                   2, 2, -1, 2, 1000, 4),
         new("Rainbow",             "moral-luck boosters.Rainbow",        59, "rainbow",              0, "",                   2, 2, -1, 2, 1200, 3),
-        new("Temple of Life",      "moral-luck boosters.Temple of Light",91, "temple",               0, "life",               2, 2, -1, 2, 1400, 3),
-        new("Temple of Order",     "moral-luck boosters.Temple of Order",91, "temple",               1, "order",              2, 2, -1, 2, 1400, 3),
-        new("Temple of Death",     "moral-luck boosters.Temple of Darkness",91,"temple",             2, "death",              2, 2, -1, 2, 1400, 3),
-        new("Temple of Chaos",     "moral-luck boosters.Temple of Chaos",91, "temple",               3, "chaos",              2, 2, -1, 2, 1400, 3),
-        new("Temple of Nature",    "moral-luck boosters.Temple of Nature",91,"temple",               4, "nature",             2, 2, -1, 2, 1400, 3),
+        new("Temple of Life",      "moral-luck boosters.Temple of Light",92, "temple",               0, "life",               2, 2, -1, 2, 1400, 3),
+        new("Temple of Order",     "moral-luck boosters.Temple of Order",92, "temple",               1, "order",              2, 2, -1, 2, 1400, 3),
+        new("Temple of Death",     "moral-luck boosters.Temple of Darkness",92,"temple",             2, "death",              2, 2, -1, 2, 1400, 3),
+        new("Temple of Chaos",     "moral-luck boosters.Temple of Chaos",92, "temple",               3, "chaos",              2, 2, -1, 2, 1400, 3),
+        new("Temple of Nature",    "moral-luck boosters.Temple of Nature",92,"temple",               4, "nature",             2, 2, -1, 2, 1400, 3),
         // Scholars & Skill/Spell Teachers (9 verified v29)
         new("Tactician",           "Scholars.Tactician",                 89, "teacher",              0, "tactician",          1, 1, -1, 1, 2000, 3),
         new("Combat Trainer",      "Scholars.Combat",                    89, "teacher",              1, "trainer",            1, 1, -1, 1, 2000, 3),
@@ -408,7 +410,7 @@ public static class H4ObjectCatalog
         new("Mercenary Camp",      "power ups.Mercenary Camp",           43, "mercenary_camp",       0, "",                   3, 3, -1, 3, 2500, 4),
         new("Redwood Tree",        "Shroud Removers.Redwood Tree",       94, "tower",                0, "redwood_tree",       1, 1, -1, 1, 1000, 5),
         new("Watch Tower",         "Shroud Removers.Tower",              94, "tower",                1, "tower",              1, 1, -1, 1, 1200, 4),
-        new("Spires of Ice",       "Shroud Removers.Spires of Ice",      94, "tower",                2, "ice_spire",          1, 1, -1, 1, 1200, 3)
+        new("Spires of Ice",       "Shroud Removers.Spires of Ice",      94, "tower",                2, "ice_spire",          3, 3, -1, 3, 1200, 3)
     ];
 
     public static string GetBuildingDescription(string name) => name switch
@@ -559,6 +561,9 @@ public static class H4ObjectCatalog
         };
     }
 
+    public static bool HasAllowedDwelling(HashSet<string>? enabledBuildings)
+        => enabledBuildings == null || SpecificDwellings.Any(d => enabledBuildings.Contains(d.DefName));
+
     public static H4DwellingObject CreateBiomeDwelling(
         H4Terrain terrain, string? microCategory, int minLevel, int maxLevel, Random rng, int x, int y, int z = 0, HashSet<string>? enabledBuildings = null)
     {
@@ -608,18 +613,38 @@ public static class H4ObjectCatalog
         _artifactState = new ArtifactSpawnState();
     }
 
+    public static bool HasAllowedArtifact(HashSet<int>? allowedArtifactIds, bool isEquilibris)
+        => SpecificArtifacts.Any(a => (!a.IsEquilibrisOnly || isEquilibris) && (allowedArtifactIds == null || allowedArtifactIds.Contains(a.ArtifactId)));
+
+    public static int GetArtifactSpawnCount(ushort artifactId)
+        => _artifactState != null && _artifactState.Counts.TryGetValue(artifactId, out int c) ? c : 0;
+
+    public static void RegisterExternalArtifact(ushort artifactId, int x, int y, int z)
+    {
+        var state = _artifactState ??= new ArtifactSpawnState();
+        state.Counts[artifactId] = (state.Counts.TryGetValue(artifactId, out int c) ? c : 0) + 1;
+        if (!state.Positions.TryGetValue(artifactId, out var list))
+            state.Positions[artifactId] = list = new List<(int, int, int)>();
+        list.Add((x, y, z));
+    }
+
     public static H4AlignedObject CreateLoreArtifact(
         H4Terrain terrain, string? microCategory, int minTier, int maxTier,
         HashSet<int>? allowedArtifactIds, Random rng, int x, int y, int z = 0, bool isEquilibris = false)
     {
         string theme = InferBiomeTheme(terrain, microCategory);
-        bool IsAllowed(LoreArtifactSpec a) => (!a.IsEquilibrisOnly || isEquilibris) && (allowedArtifactIds == null || allowedArtifactIds.Contains(a.ArtifactId));
+        bool IsAllowed(LoreArtifactSpec a) =>
+            (!a.IsEquilibrisOnly || isEquilibris) &&
+            (allowedArtifactIds != null
+                ? allowedArtifactIds.Contains(a.ArtifactId)
+                : (a.ArtifactId != 69 && a.ArtifactId != 229 && a.ArtifactId != 230));
 
         var allTier = SpecificArtifacts.Where(a => a.Tier >= minTier && a.Tier <= maxTier && IsAllowed(a)).ToList();
         if (allTier.Count == 0)
             allTier = SpecificArtifacts.Where(IsAllowed).ToList();
+        // Never leak Equilibris-only artifacts (IDs 20, 37, 38) or cursed/campaign blades onto maps even on empty fallback!
         if (allTier.Count == 0)
-            allTier = SpecificArtifacts.ToList();
+            allTier = SpecificArtifacts.Where(a => (!a.IsEquilibrisOnly || isEquilibris) && a.ArtifactId != 69 && a.ArtifactId != 229 && a.ArtifactId != 230).ToList();
 
         var state = _artifactState ??= new ArtifactSpawnState();
         int GetCount(ushort id) => state.Counts.TryGetValue(id, out int c) ? c : 0;
@@ -678,14 +703,15 @@ public static class H4ObjectCatalog
         };
     }
 
-    // Verified v29 Keymaster Tents (TypeId = 37 = 0x25) & Border Gates (TypeId = 8 = 0x08)
+    // Verified WoW v29.2 Keymaster Tents (TypeId = 37) & Border Gates (TypeId = 8):
+    // Official SubTypeIds: 0=teal, 1=red, 2=blue, 3=green, 4=yellow, 5=purple
     public static readonly (ushort Id, string Lower, string Cap)[] KeymasterColors =
     [
-        (0, "blue",   "Blue"),
+        (2, "blue",   "Blue"),
         (1, "red",    "Red"),
-        (2, "green",  "Green"),
-        (3, "purple", "Purple"),
-        (5, "teal",   "Teal")
+        (3, "green",  "Green"),
+        (5, "purple", "Purple"),
+        (0, "teal",   "Teal")
     ];
 
     public static H4AlignedObject CreateBorderGate(int x, int y, int colorIndex, bool faceRight)
@@ -740,15 +766,16 @@ public static class H4ObjectCatalog
     ///     Bridge 2a at (firstWaterY + 1 .. lastWaterY - 1), ramp 4 at (lastWaterY) [exits onto lastWaterY + 1 land bank].
     /// Also smoothly connects the road on BOTH land banks directly into the bridge ramps!
     /// </summary>
-    public static void PlaceBridgeSpan(
+    public static bool PlaceBridgeSpan(
         H4Map map, H4TerrainLayer layer, H4GridGeometry geom,
         List<(int X, int Y)> run, bool alongX,
         HashSet<(int X, int Y)> bridgeSpots, bool[,] occupied,
         bool[,] roadMask, H4Road roadType,
         (int X, int Y)? entryLand = null, (int X, int Y)? exitLand = null,
-        bool[,]? blocked = null, bool skipBypassCheck = false)
+        bool[,]? blocked = null, bool skipBypassCheck = false,
+        HashSet<(int X, int Y)>? bridgeWalkable = null)
     {
-        if (run.Count == 0) return;
+        if (run.Count == 0) return false;
 
         bool IsAnyWater(int x, int y)
         {
@@ -973,7 +1000,7 @@ public static class H4ObjectCatalog
 
         // If NO valid, obstacle-free, genuinely needed pure-river crossing exists -> abort cleanly (NEVER build half-bridges!)
         if (!bestFound)
-            return;
+            return false;
 
         int waterLen = lastW - firstW + 1;
 
@@ -1034,10 +1061,16 @@ public static class H4ObjectCatalog
             int bx = spanAlongX ? centerCoord : fixedCoord;
             int by = spanAlongX ? fixedCoord : centerCoord;
             map.Objects.Add(CreateBridge(bx, by, spanAlongX));
-            MarkBridgeZone(bridgeSpots, occupied, bx, by);
+            for (int c = firstW; c <= lastW; c++)
+            {
+                int wx = spanAlongX ? c : fixedCoord;
+                int wy = spanAlongX ? fixedCoord : c;
+                MarkBridgeZone(bridgeSpots, occupied, wx, wy);
+                bridgeWalkable?.Add((wx, wy));
+            }
             if (spanAlongX) StitchBothBanks(firstW - 1, fixedCoord, lastW + 1, fixedCoord);
             else            StitchBothBanks(fixedCoord, firstW - 1, fixedCoord, lastW + 1);
-            return;
+            return true;
         }
 
         // 3+ tile wide river crossing: multi-piece stone bridge reaching BOTH land banks cleanly!
@@ -1059,6 +1092,8 @@ public static class H4ObjectCatalog
             });
             MarkBridgeZone(bridgeSpots, occupied, minRampX, fixedY);
             MarkBridgeZone(bridgeSpots, occupied, firstW, fixedY);
+            bridgeWalkable?.Add((minRampX, fixedY));
+            bridgeWalkable?.Add((firstW, fixedY));
 
             for (int bx = firstW + 1; bx < maxRampX; bx++)
             {
@@ -1069,6 +1104,7 @@ public static class H4ObjectCatalog
                     TypeId = 10, TypeName = "bridge", SubTypeId = 0, SubTypeName = "span", SubType2Id = 0, SubType2Name = ""
                 });
                 MarkBridgeZone(bridgeSpots, occupied, bx, fixedY);
+                bridgeWalkable?.Add((bx, fixedY));
             }
 
             map.Objects.Add(new H4AlignedObject
@@ -1078,7 +1114,10 @@ public static class H4ObjectCatalog
                 TypeId = 10, TypeName = "bridge", SubTypeId = 1, SubTypeName = "ramp", SubType2Id = 0, SubType2Name = ""
             });
             MarkBridgeZone(bridgeSpots, occupied, maxRampX, fixedY);
-            StitchBothBanks(minRampX, fixedY, maxRampX + 1, fixedY);
+            bridgeWalkable?.Add((maxRampX, fixedY));
+            // Paint ramp land tile + stitch approach tile cleanly behind both ramps
+            ConnectBankRoad(minRampX, fixedY, (minRampX - 1, fixedY));
+            StitchBothBanks(minRampX - 1, fixedY, maxRampX + 1, fixedY);
         }
         else
         {
@@ -1094,6 +1133,8 @@ public static class H4ObjectCatalog
             });
             MarkBridgeZone(bridgeSpots, occupied, fixedX, minRampY);
             MarkBridgeZone(bridgeSpots, occupied, fixedX, firstW);
+            bridgeWalkable?.Add((fixedX, minRampY));
+            bridgeWalkable?.Add((fixedX, firstW));
 
             for (int by = firstW + 1; by < maxRampY; by++)
             {
@@ -1104,6 +1145,7 @@ public static class H4ObjectCatalog
                     TypeId = 10, TypeName = "bridge", SubTypeId = 0, SubTypeName = "span", SubType2Id = 0, SubType2Name = ""
                 });
                 MarkBridgeZone(bridgeSpots, occupied, fixedX, by);
+                bridgeWalkable?.Add((fixedX, by));
             }
 
             map.Objects.Add(new H4AlignedObject
@@ -1113,8 +1155,11 @@ public static class H4ObjectCatalog
                 TypeId = 10, TypeName = "bridge", SubTypeId = 1, SubTypeName = "ramp", SubType2Id = 0, SubType2Name = ""
             });
             MarkBridgeZone(bridgeSpots, occupied, fixedX, maxRampY);
-            StitchBothBanks(fixedX, minRampY, fixedX, maxRampY + 1);
+            bridgeWalkable?.Add((fixedX, maxRampY));
+            ConnectBankRoad(fixedX, minRampY, (fixedX, minRampY - 1));
+            StitchBothBanks(fixedX, minRampY - 1, fixedX, maxRampY + 1);
         }
+        return true;
     }
 
     private static void MarkBridgeZone(HashSet<(int X, int Y)> bridgeSpots, bool[,] occupied, int bx, int by)
@@ -1222,10 +1267,29 @@ public static class H4ObjectCatalog
             gateGarrison.IsEvil = isEvil;
             gateGarrison.X = gateSide switch { 1 => x1, 3 => x0, _ => midX - 1 };
             gateGarrison.Y = gateSide switch { 0 => y1, 2 => y0, _ => midY - 1 };
-            if (geom.IsInsideWithMargin(gateGarrison.X, gateGarrison.Y, 5) && !roadMask[gateGarrison.X, gateGarrison.Y])
+            bool canSeatGarrison = true;
+            for (int gi = 0; gi < 3 && canSeatGarrison; gi++)
+            {
+                int gx = faceRight ? gateGarrison.X : gateGarrison.X + gi;
+                int gy = faceRight ? gateGarrison.Y + gi : gateGarrison.Y;
+                if (!geom.IsInsideWithMargin(gx, gy, 5) || roadMask[gx, gy] || blocked[gx, gy])
+                {
+                    canSeatGarrison = false;
+                    break;
+                }
+                var gt = geom.GetTile(layer, gx, gy).Terrain;
+                if (gt is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver)
+                    canSeatGarrison = false;
+            }
+            if (canSeatGarrison)
             {
                 map.Objects.Add(gateGarrison);
-                occupied[gateGarrison.X, gateGarrison.Y] = true;
+                for (int gi = 0; gi < 3; gi++)
+                {
+                    int gx = faceRight ? gateGarrison.X : gateGarrison.X + gi;
+                    int gy = faceRight ? gateGarrison.Y + gi : gateGarrison.Y;
+                    occupied[gx, gy] = true;
+                }
             }
         }
     }
@@ -1275,15 +1339,15 @@ public static class H4ObjectCatalog
             }
         }
 
-        // Top (NE) & Bottom (SW) rails
-        for (int x = x0; x <= x1; x++)
+        // Top (NE) & Bottom (SW) rails (strictly between corner posts so corners never get duplicate objects!)
+        for (int x = x0 + 1; x < x1; x++)
         {
-            if (!(openSide == 2 && Math.Abs(x - midX) <= 1) && CanPlace(x, y0))
+            if (!(openSide == 2 && Math.Abs(x - midX) <= 1) && CanPlace(x, y0) && !occupied[x, y0])
             {
                 map.Objects.Add(MakeFence(x, y0, "NE"));
                 occupied[x, y0] = true;
             }
-            if (!(openSide == 0 && Math.Abs(x - midX) <= 1) && CanPlace(x, y1))
+            if (!(openSide == 0 && Math.Abs(x - midX) <= 1) && CanPlace(x, y1) && !occupied[x, y1])
             {
                 map.Objects.Add(MakeFence(x, y1, "SW"));
                 occupied[x, y1] = true;
@@ -1293,12 +1357,12 @@ public static class H4ObjectCatalog
         // Left (SE at x0-1) & Right (NW at x1+1) rails
         for (int y = y0; y <= y1; y++)
         {
-            if (!(openSide == 3 && Math.Abs(y - midY) <= 1) && CanPlace(x0 - 1, y))
+            if (!(openSide == 3 && Math.Abs(y - midY) <= 1) && CanPlace(x0 - 1, y) && !occupied[x0 - 1, y])
             {
                 map.Objects.Add(MakeFence(x0 - 1, y, "SE"));
                 occupied[x0 - 1, y] = true;
             }
-            if (!(openSide == 1 && Math.Abs(y - midY) <= 1) && CanPlace(x1 + 1, y))
+            if (!(openSide == 1 && Math.Abs(y - midY) <= 1) && CanPlace(x1 + 1, y) && !occupied[x1 + 1, y])
             {
                 map.Objects.Add(MakeFence(x1 + 1, y, "NW"));
                 occupied[x1 + 1, y] = true;
@@ -1311,7 +1375,7 @@ public static class H4ObjectCatalog
     /// In HoMM 4, a real working ship is an empty Neutral H4ArmyObject with ShipAlignment = 0..5
     /// (0=Life, 1=Order, 2=Death, 3=Chaos, 4=Nature, 5=Might), NOT the legacy "water objects.Ship" placeholder!
     /// </summary>
-    public static H4ArmyObject CreateShip(int x, int y, int z = 0, byte? alignment = null) => new()
+    public static H4ArmyObject CreateShip(int x, int y, int z = 0, byte? alignment = null, Random? rng = null) => new()
     {
         X = x,
         Y = y,
@@ -1319,7 +1383,7 @@ public static class H4ObjectCatalog
         Owner = H4PlayerColor.Neutral,
         HasHero = false,
         CustomPatrol = false,
-        ShipAlignment = alignment ?? (byte)Random.Shared.Next(6),
+        ShipAlignment = alignment ?? (byte)(rng ?? Random.Shared).Next(6),
         AiImportance = 0,
         GiveStartingTroops = false
     };
@@ -1384,13 +1448,13 @@ public static class H4ObjectCatalog
     // Verified v29 Water Objects & Water Creature Banks (placed on WaterDeep lake/sea interiors)
     public static readonly RmgObjectBlueprint[] WaterObjects =
     [
-        new("Flotsam",            "water objects.flotsam",            30, "flotsam",            0, "",              1, 1, 0, 0,  600, 10),
-        new("Flotsam 2",          "water objects.Flotsam 2",          30, "flotsam",            0, "",              1, 1, 0, 0,  600,  8),
+        new("Flotsam",            "water objects.flotsam",            30, "flotsam",            0, "",              2, 2, 0, 0,  600, 10),
+        new("Flotsam 2",          "water objects.Flotsam 2",          30, "flotsam",            0, "",              2, 2, 0, 0,  600,  8),
         new("Flotsam 3",          "water objects.Flotsam 3",          30, "flotsam",            0, "",              1, 1, 0, 0,  600,  7),
         new("Flotsam 4",          "water objects.Flotsam 4",          30, "flotsam",            0, "",              1, 1, 0, 0,  600,  7),
         new("Sea Chest",          "water objects.Sea Chest",          98, "treasure",           3, "sea_chest",     1, 1, 0, 0, 1400, 10),
         new("Buoy",               "water objects.buoy",               11, "buoy",               0, "",              1, 1, 0, 0,  800,  6),
-        new("Dolphin School",     "water objects.Dolphin School",     24, "dolphin_school",     0, "",              1, 1, 0, 0,  900,  6),
+        new("Dolphin School",     "water objects.Dolphin School",     24, "dolphin_school",     0, "",              2, 2, 0, 0,  900,  6),
         new("Oyster",             "moral-luck boosters.Oyster",       51, "oyster",             0, "",              1, 1, 0, 0, 1000,  5),
         new("Shipwreck Survivor", "water objects.Shipwreck Survivor", 80, "shipwreck_survivor", 0, "",              1, 1, 0, 0, 1800,  6),
         new("Derelict Ship",      "creature bank.Derelict Ship",      20, "creature_bank",     18, "derelict_ship", 2, 2, 0, 0, 5000,  4),
@@ -1661,7 +1725,8 @@ public static class H4ObjectCatalog
     public static H4ArmyObject CreateNeutralBossHero(
         H4GameDatabase db, Random rng, int x, int y, int z,
         int level, double guardMult, H4Terrain terrain,
-        HashSet<int>? allowedArtifactIds, bool isEquilibris, double artifactMult, bool ru)
+        HashSet<int>? allowedArtifactIds, bool isEquilibris, double artifactMult, bool ru,
+        HashSet<int>? usedArchetypes = null)
     {
         string theme = InferBiomeTheme(terrain);
         int archetype = theme switch
@@ -1674,6 +1739,12 @@ public static class H4ObjectCatalog
             "Forest"   => 5,
             _          => rng.Next(6)
         };
+        if (usedArchetypes != null && usedArchetypes.Contains(archetype))
+        {
+            var unused = Enumerable.Range(0, 6).Where(a => !usedArchetypes.Contains(a)).ToList();
+            if (unused.Count > 0) archetype = unused[rng.Next(unused.Count)];
+        }
+        usedArchetypes?.Add(archetype);
 
         (string NameRu, string NameEn, byte HeroClass, (int Skill, byte Rank)[] Skills, int[] Spells, (ushort Cid, int BaseCnt)[] Escort) spec = archetype switch
         {
@@ -1712,21 +1783,25 @@ public static class H4ObjectCatalog
         foreach (int sp in spec.Spells)
             if (sp >= 0 && sp < 188) spellMask[sp / 8] |= (byte)(1 << (sp % 8));
 
-        // Equip 2..3 slot-matched Major/Relic artifacts (never cursed Fizbin 69 or Grail 231!)
+        // Equip 2..3 slot-matched Major/Relic artifacts (never cursed Fizbin 69 or Grail 231, respecting deduplication!)
         var equipped = new ushort?[14];
-        if (artifactMult > 0.001)
+        if (artifactMult > 0.001 && HasAllowedArtifact(allowedArtifactIds, isEquilibris))
         {
             var candidates = H4ArtifactCatalog.All
                 .Where(a => (!a.IsEquilibrisOnly || isEquilibris)
                          && a.Tier >= 2 && a.Tier <= 4
                          && a.ArtifactId is not (69 or 124 or 166 or 229 or 230 or 231)
                          && (allowedArtifactIds == null || allowedArtifactIds.Contains(a.ArtifactId)))
-                .OrderBy(_ => rng.Next())
+                .OrderBy(a => GetArtifactSpawnCount(a.ArtifactId))
+                .ThenBy(_ => rng.Next())
                 .ToList();
 
-            static int TryResolveHeroSlot(string defName)
+            static int TryResolveHeroSlot(ushort artifactId, string defName)
             {
+                // Throwing weapons (Barbarian Throwing Club=21, Centaur's Spear=34, Throwing Spear=196) belong in Ranged slot 0!
+                if (artifactId is 21 or 34 or 196) return 0;
                 if (defName.StartsWith("artifacts.weapons.", StringComparison.OrdinalIgnoreCase)) return 13;
+                if (defName.StartsWith("artifacts.staves.", StringComparison.OrdinalIgnoreCase)) return 13;
                 if (defName.StartsWith("artifacts.armor.", StringComparison.OrdinalIgnoreCase)) return 12;
                 if (defName.StartsWith("artifacts.cloaks.", StringComparison.OrdinalIgnoreCase)) return 11;
                 if (defName.StartsWith("artifacts.amulets.", StringComparison.OrdinalIgnoreCase)) return 8;
@@ -1743,13 +1818,14 @@ public static class H4ObjectCatalog
             foreach (var art in candidates)
             {
                 if (placedArts >= wantArts) break;
-                int slot = TryResolveHeroSlot(art.DefName);
+                int slot = TryResolveHeroSlot(art.ArtifactId, art.DefName);
                 if (slot < 0) continue;
                 if (slot == 3 && equipped[3].HasValue && !equipped[9].HasValue) slot = 9;
                 if (equipped[slot].HasValue) continue;
-                // Avoid equipping shield (10) together with a potential two-handed weapon (13)
+                // Avoid equipping shield (10) together with a weapon/staff (13)
                 if ((slot == 10 && equipped[13].HasValue) || (slot == 13 && equipped[10].HasValue)) continue;
                 equipped[slot] = art.ArtifactId;
+                RegisterExternalArtifact(art.ArtifactId, x, y, z);
                 placedArts++;
             }
         }

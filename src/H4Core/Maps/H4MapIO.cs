@@ -669,7 +669,7 @@ public static class H4MapIO
                 else
                 {
                     for (int i = 0; i < 23; i++) bw.Write((byte)0xFF);
-                    bw.Write((byte)0x02);
+                    bw.Write((byte)0x0F);
                 }
                 bw.Write((ushort)0);
                 if (rsh.LinkedPlayer is { } slp)

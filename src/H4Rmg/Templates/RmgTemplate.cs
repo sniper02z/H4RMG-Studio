@@ -812,7 +812,7 @@ public static class RmgTemplates
         int startGold   = isScarce || isExpedition ? 0 : 1;
         int startMaxG   = isScarce ? 3500 : 5000;
 
-        bool hasCenterLand = geography is not (GeographyMode.InlandSea or GeographyMode.RingWorld or GeographyMode.TwoContinents);
+        bool hasCenterLand = geography is not (GeographyMode.InlandSea or GeographyMode.RingWorld or GeographyMode.TwoContinents or GeographyMode.HighlandLake);
         bool siegeHasCenterDefender = isSiege && hasCenterLand;
 
         // Place PlayerStart anchors adapted directly to the chosen Geography & Procedural Scenario Mode!
@@ -844,8 +844,10 @@ public static class RmgTemplates
             }
             else
             {
-                double rad = isExpedition ? 0.36
-                    : geography is GeographyMode.InlandSea or GeographyMode.RingWorld ? 0.34 : 0.31;
+                double rad = geography == GeographyMode.RingWorld ? 0.255
+                    : geography == GeographyMode.OneBigIsland ? (isExpedition ? 0.25 : 0.235)
+                    : geography is GeographyMode.InlandSea or GeographyMode.HighlandLake ? 0.315
+                    : isExpedition ? 0.35 : 0.31;
                 double ang = (i * Math.PI * 2.0 / n) - Math.PI * 0.75;
                 ax = Math.Clamp(0.50 + Math.Cos(ang) * rad, 0.14, 0.86);
                 ay = Math.Clamp(0.50 + Math.Sin(ang) * rad, 0.14, 0.86);
@@ -913,7 +915,9 @@ public static class RmgTemplates
                 }
                 else
                 {
-                    double rad = geography is GeographyMode.InlandSea or GeographyMode.RingWorld ? 0.34
+                    double rad = geography == GeographyMode.RingWorld ? 0.255
+                        : geography == GeographyMode.OneBigIsland ? 0.22
+                        : geography is GeographyMode.InlandSea or GeographyMode.HighlandLake ? 0.315
                         : isExpedition ? 0.24 : 0.26;
                     double ang = ((e + 0.5) * Math.PI * 2.0 / extraCount) - Math.PI * 0.75;
                     ex = Math.Clamp(0.50 + Math.Cos(ang) * rad, 0.16, 0.84);
@@ -941,6 +945,18 @@ public static class RmgTemplates
                     tpl.Connections.Add(new ZoneConnection { FromZoneId = eid, ToZoneId = centerId.Value, GuardValue = 6500 });
                 else if (!isPortal && siegeHasCenterDefender)
                     tpl.Connections.Add(new ZoneConnection { FromZoneId = eid, ToZoneId = 1, GuardValue = 8500 });
+                else if (!isPortal && !hasCenterLand)
+                {
+                    // Connect each ring/frontier zone to its nearest PlayerStart zone(s) on the same landmass!
+                    var nearestStarts = tpl.Zones
+                        .Where(z => z.Type == ZoneType.PlayerStart
+                            && (geography != GeographyMode.TwoContinents || (z.AnchorX < 0.5) == (ex < 0.5)))
+                        .OrderBy(z => (z.AnchorX - ex) * (z.AnchorX - ex) + (z.AnchorY - ey) * (z.AnchorY - ey))
+                        .Take(2)
+                        .ToList();
+                    foreach (var ns in nearestStarts)
+                        tpl.Connections.Add(new ZoneConnection { FromZoneId = ns.Id, ToZoneId = eid, GuardValue = makeTreasure ? 7000 : 4500 });
+                }
             }
         }
 
@@ -955,6 +971,7 @@ public static class RmgTemplates
                     tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = centerId.Value, GuardValue = 6500, HasRoad = false, IsPortal = true });
                 else if (n >= 2)
                 {
+                    if (n == 2 && i > 1) break; // avoid duplicate 1->2 & 2->1 portal pair!
                     int nextP = (i % n) + 1;
                     tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = nextP, GuardValue = 6500, HasRoad = false, IsPortal = true });
                 }

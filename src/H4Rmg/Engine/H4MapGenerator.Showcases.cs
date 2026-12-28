@@ -15,11 +15,12 @@ public sealed partial class H4MapGenerator
         var rng = new Random(7777);
         bool isEqui = profile == H4GameProfile.Equilibris351;
 
-        // 1) Base Biomes Showcase (XL 304x304, 6 cols x 5 rows = 30 cells)
+        // 1) Base Biomes Showcase (XL 304x304 — all 30 biomes strictly INSIDE the HoMM 4 diamond!)
         {
+            H4ObjectCatalog.ResetArtifactTracker();
             var map = H4Map.CreateEmpty(H4MapSize.ExtraLarge, false, "H4RMG Showcase — All 30 Base Biomes");
             map.Language = H4Language.English;
-            map.Description = "Visual gallery of all 30 Base Biomes laid out in a 6x5 grid (see showcase_index.txt).";
+            map.Description = "Visual gallery of all 30 Base Biomes laid out inside the HoMM 4 diamond (see showcase_index.txt).";
             map.Players.Add(new H4PlayerSlot { Color = H4PlayerColor.Red, CanBeHuman = true, Alignments = H4AlignmentMask.All });
             map.Teams.Add(0x01);
 
@@ -30,21 +31,28 @@ public sealed partial class H4MapGenerator
             foreach (var (x, y) in geom.EnumerateAllCells())
                 geom.GetTile(layer, x, y).Terrain = H4Terrain.Dirt;
 
-            int cols = 6, rows = 5;
-            int cellW = 46, cellH = 52;
-            int startX = 14, startY = 20;
+            int cellW = 30, cellH = 30;
+            var diamondCells = new List<(int X0, int Y0)>();
+            for (int y0 = 16; y0 + cellH < size - 16; y0 += cellH + 2)
+            for (int x0 = 16; x0 + cellW < size - 16; x0 += cellW + 2)
+            {
+                if (geom.IsInsideWithMargin(x0, y0, 4)
+                    && geom.IsInsideWithMargin(x0 + cellW, y0, 4)
+                    && geom.IsInsideWithMargin(x0, y0 + cellH, 4)
+                    && geom.IsInsideWithMargin(x0 + cellW, y0 + cellH, 4))
+                {
+                    diamondCells.Add((x0, y0));
+                }
+            }
 
-            indexLines.Add("=== SHOWCASE 1: showcase_base_biomes.h4c (30 Base Biomes, 6x5 grid) ===");
-            for (int i = 0; i < H4BiomeRegistry.BaseBiomes.Length && i < cols * rows; i++)
+            indexLines.Add("=== SHOWCASE 1: showcase_base_biomes.h4c (30 Base Biomes, 100% inside diamond) ===");
+            for (int i = 0; i < H4BiomeRegistry.BaseBiomes.Length && i < diamondCells.Count; i++)
             {
                 var biome = H4BiomeRegistry.BaseBiomes[i];
-                int col = i % cols;
-                int row = i / cols;
-                int x0 = startX + col * cellW;
-                int y0 = startY + row * cellH;
-                int w = cellW - 4;
-                int h = cellH - 4;
-                indexLines.Add($"  [{row + 1},{col + 1}] #{i + 1:D2} {biome.Id,-22} | {biome.Name} | Primary={biome.PrimaryTerrain}, Secondary={biome.SecondaryTerrain}");
+                var (x0, y0) = diamondCells[i];
+                int w = cellW - 2;
+                int h = cellH - 2;
+                indexLines.Add($"  ({x0,3},{y0,3}) #{i + 1:D2} {biome.Id,-22} | {biome.Name} | Primary={biome.PrimaryTerrain}, Secondary={biome.SecondaryTerrain}");
 
                 // Paint primary + secondary patch terrain
                 for (int dy = 0; dy < h; dy++)
@@ -57,39 +65,43 @@ public sealed partial class H4MapGenerator
                 }
 
                 // Mountain ridge in top-left quadrant of cell
-                for (int m = 0; m < 7; m++)
+                for (int m = 0; m < 5; m++)
                 {
-                    int mx = x0 + 4 + m * 3 + rng.Next(-1, 2);
-                    int my = y0 + 5 + rng.Next(0, 6);
+                    int mx = x0 + 3 + m * 3 + rng.Next(-1, 2);
+                    int my = y0 + 4 + rng.Next(0, 4);
+                    if (!geom.IsInsideWithMargin(mx, my, 4)) continue;
                     var pool = biome.MountainPools[m % biome.MountainPools.Length];
-                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(pool, rng, mx, my));
+                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(pool, rng, mx, my, z: 0, terrain: biome.PrimaryTerrain));
                 }
 
-                // Tree grove in top-right & middle-left
-                for (int t = 0; t < 16; t++)
+                // Tree grove in middle
+                for (int t = 0; t < 10; t++)
                 {
-                    int tx = x0 + 5 + (t % 4) * 8 + rng.Next(-1, 2);
-                    int ty = y0 + 16 + (t / 4) * 6 + rng.Next(-1, 2);
+                    int tx = x0 + 4 + (t % 5) * 4 + rng.Next(-1, 2);
+                    int ty = y0 + 12 + (t / 5) * 4 + rng.Next(-1, 2);
+                    if (!geom.IsInsideWithMargin(tx, ty, 4)) continue;
                     var pool = biome.TreePools[t % biome.TreePools.Length];
-                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(pool, rng, tx, ty));
+                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(pool, rng, tx, ty, z: 0, terrain: biome.PrimaryTerrain));
                 }
 
                 // Rocks cluster in bottom-left
-                for (int rk = 0; rk < 8; rk++)
+                for (int rk = 0; rk < 6; rk++)
                 {
-                    int rx = x0 + 5 + (rk % 4) * 4 + rng.Next(0, 2);
-                    int ry = y0 + 38 + (rk / 4) * 4;
+                    int rx = x0 + 3 + (rk % 3) * 4;
+                    int ry = y0 + 21 + (rk / 3) * 3;
+                    if (!geom.IsInsideWithMargin(rx, ry, 4)) continue;
                     var pool = biome.RockPools[rk % biome.RockPools.Length];
-                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(pool, rng, rx, ry));
+                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(pool, rng, rx, ry, z: 0, terrain: biome.PrimaryTerrain));
                 }
 
                 // Accent decor in bottom-right
-                for (int ac = 0; ac < 10; ac++)
+                for (int ac = 0; ac < 6; ac++)
                 {
-                    int ax = x0 + 23 + (ac % 5) * 3;
-                    int ay = y0 + 36 + (ac / 5) * 4;
+                    int ax = x0 + 16 + (ac % 3) * 3;
+                    int ay = y0 + 20 + (ac / 3) * 3;
+                    if (!geom.IsInsideWithMargin(ax, ay, 4)) continue;
                     var pool = biome.AccentDecorPools[ac % biome.AccentDecorPools.Length];
-                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(pool, rng, ax, ay));
+                    map.Objects.Add(H4BiomeRegistry.InstantiateDecor(pool, rng, ax, ay, z: 0, terrain: biome.PrimaryTerrain));
                 }
             }
 
@@ -99,17 +111,25 @@ public sealed partial class H4MapGenerator
             created.Add(basePath);
         }
 
-        // 2) Mini-Biomes Showcases (XL 304x304, 6x6 = 36 mini-biomes per map!)
+        // 2) Mini-Biomes Showcases (XL 304x304 — every mini-biome center strictly INSIDE the HoMM 4 diamond!)
         var allMicro = H4MicroBiomeRegistry.All;
-        int perMap = 36;
+        var microGeom = new H4GridGeometry((int)H4MapSize.ExtraLarge);
+        var microDiamondCenters = new List<(int CX, int CY)>();
+        for (int cy = 24; cy < (int)H4MapSize.ExtraLarge - 24; cy += 30)
+        for (int cx = 24; cx < (int)H4MapSize.ExtraLarge - 24; cx += 30)
+            if (microGeom.IsInsideWithMargin(cx, cy, 16))
+                microDiamondCenters.Add((cx, cy));
+
+        int perMap = Math.Max(1, microDiamondCenters.Count);
         int parts = (allMicro.Length + perMap - 1) / perMap;
         for (int part = 0; part < parts; part++)
         {
+            H4ObjectCatalog.ResetArtifactTracker();
             int sliceStart = part * perMap;
             int sliceCount = Math.Min(perMap, allMicro.Length - sliceStart);
             var map = H4Map.CreateEmpty(H4MapSize.ExtraLarge, false, $"H4RMG Showcase — Mini-Biomes Part {part + 1}/{parts}");
             map.Language = H4Language.English;
-            map.Description = $"Visual gallery of Mini-Biomes #{sliceStart + 1}..#{sliceStart + sliceCount} of {allMicro.Length} (6x6 grid, see showcase_index.txt).";
+            map.Description = $"Visual gallery of Mini-Biomes #{sliceStart + 1}..#{sliceStart + sliceCount} of {allMicro.Length} (100% inside diamond, see showcase_index.txt).";
             map.Players.Add(new H4PlayerSlot { Color = H4PlayerColor.Red, CanBeHuman = true, Alignments = H4AlignmentMask.All });
             map.Teams.Add(0x01);
 
@@ -127,19 +147,13 @@ public sealed partial class H4MapGenerator
 
             string fileName = $"showcase_micro_biomes_part{part + 1}.h4c";
             indexLines.Add("");
-            indexLines.Add($"=== SHOWCASE {part + 2}: {fileName} (Mini-Biomes #{sliceStart + 1}..#{sliceStart + sliceCount} of {allMicro.Length}, 6x6 grid) ===");
+            indexLines.Add($"=== SHOWCASE {part + 2}: {fileName} (Mini-Biomes #{sliceStart + 1}..#{sliceStart + sliceCount} of {allMicro.Length}) ===");
 
-            int cols = 6;
-            int step = 44;
-            int origin = 38;
             for (int k = 0; k < sliceCount; k++)
             {
                 var spec = allMicro[sliceStart + k];
-                int col = k % cols;
-                int row = k / cols;
-                int cx = origin + col * step;
-                int cy = origin + row * step;
-                indexLines.Add($"  [{row + 1},{col + 1}] #{sliceStart + k + 1:D3} {spec.Id,-26} | {spec.Name} | Cat={spec.Category} | Ground={spec.GroundBrush} | Wall={spec.BorderDecor}");
+                var (cx, cy) = microDiamondCenters[k];
+                indexLines.Add($"  ({cx,3},{cy,3}) #{sliceStart + k + 1:D3} {spec.Id,-26} | {spec.Name} | Cat={spec.Category} | Ground={spec.GroundBrush} | Wall={spec.BorderDecor}");
 
                 StampMicroBiome(
                     map, layer, geom, occupied, blocked, roadMask,
@@ -438,9 +452,9 @@ public sealed partial class H4MapGenerator
             { var (x, y) = NextSlot(); map.Objects.Add(H4ObjectCatalog.CreateObelisk(x, y, true)); lines.Add($"  ({x,3},{y,3}) Obelisk Black"); }
             { var (x, y) = NextSlot(); map.Objects.Add(H4ScriptBuilder.BuildArtifactBuyerHut(x, y, 0, _db.Artifacts, ArtifactPriceConfig.LoadOrDefault(), H4Language.English, isEqui)); lines.Add($"  ({x,3},{y,3}) Artifact Buyer Shop"); }
 
-            lines.Add("=== Keymaster Tents (6) & Border Gates (6) & Magi (3) & Portals (6) ===");
-            for (int c = 0; c < 6; c++) { var (x, y) = NextSlot(); map.Objects.Add(H4ObjectCatalog.CreateKeymasterTent(x, y, c)); lines.Add($"  ({x,3},{y,3}) Keymaster #{c}"); }
-            for (int c = 0; c < 6; c++) { var (x, y) = NextSlot(); map.Objects.Add(H4ObjectCatalog.CreateBorderGate(x, y, c, c % 2 == 0)); lines.Add($"  ({x,3},{y,3}) BorderGate #{c}"); }
+            lines.Add($"=== Keymaster Tents ({H4ObjectCatalog.KeymasterColors.Length}) & Border Gates ({H4ObjectCatalog.KeymasterColors.Length}) & Magi (3) & Portals (6) ===");
+            for (int c = 0; c < H4ObjectCatalog.KeymasterColors.Length; c++) { var (x, y) = NextSlot(); map.Objects.Add(H4ObjectCatalog.CreateKeymasterTent(x, y, c)); lines.Add($"  ({x,3},{y,3}) Keymaster #{c}"); }
+            for (int c = 0; c < H4ObjectCatalog.KeymasterColors.Length; c++) { var (x, y) = NextSlot(); map.Objects.Add(H4ObjectCatalog.CreateBorderGate(x, y, c, c % 2 == 0)); lines.Add($"  ({x,3},{y,3}) BorderGate #{c}"); }
             for (int c = 0; c < 3; c++) { var (x, y) = NextSlot(); var (x2, y2) = NextSlot(); var (h, e) = H4ObjectCatalog.CreateMagiPair(x, y, x2, y2, c); map.Objects.Add(h); map.Objects.Add(e); lines.Add($"  ({x,3},{y,3}) / ({x2,3},{y2,3}) Magi Pair #{c}"); }
             for (int ch = 1; ch <= 6; ch++) { var (x, y) = NextSlot(); map.Objects.Add(new H4PortalObject { X = x, Y = y, Z = 0, Kind = H4PortalKind.TwoWayGateway, Channel = ch }); lines.Add($"  ({x,3},{y,3}) TwoWay Gateway #{ch}"); }
 
@@ -536,7 +550,7 @@ public sealed partial class H4MapGenerator
                 map.Objects.Add(new H4AlignedObject
                 {
                     X = x, Y = y, Z = 0, DefName = a.DefName,
-                    TypeId = 5, TypeName = "artifact",
+                    TypeId = 4, TypeName = "artifact",
                     SubTypeId = a.ArtifactId, SubTypeName = a.SubTypeName,
                     SubType2Id = 0, SubType2Name = ""
                 });

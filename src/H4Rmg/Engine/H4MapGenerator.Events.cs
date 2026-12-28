@@ -12,31 +12,139 @@ public sealed partial class H4MapGenerator
     /// Runs BFS from all PlayerStart town gates across walkable tiles; any non-decorative object
     /// trapped inside a sealed mountain pocket is cleanly removed so zero unreachable items remain!
     /// </summary>
-    private static void RescueOrPruneUnreachableObjects(
+    private static bool[,] RescueOrPruneUnreachableObjects(
         H4Map map, H4TerrainLayer layer, H4GridGeometry geom, bool[,] blocked,
-        List<(int X, int Y)> startGates, bool isOceanMap)
+        List<(int X, int Y)> startGates, bool isOceanMap, HashSet<(int X, int Y)>? bridgeWalkable = null)
     {
-        if (startGates.Count == 0) return;
         int size = geom.Size;
+        var reachable = new bool[size, size];
+        if (startGates.Count == 0) return reachable;
 
+        // Build complete walkable bridge tile set (from exact bridgeWalkable + all bridge object anchors & 2-tile wooden spans!)
         var bridgeSet = new HashSet<(int X, int Y)>();
-        var portalsByChannel = new Dictionary<int, List<H4PortalObject>>();
+        if (bridgeWalkable != null)
+            foreach (var b in bridgeWalkable) bridgeSet.Add(b);
         foreach (var o in map.Objects)
         {
             if (o.Z != 0) continue;
             if (o is H4AlignedObject ao && ao.TypeName == "bridge")
-                bridgeSet.Add((ao.X, ao.Y));
-            else if (o is H4PortalObject po)
             {
-                if (!portalsByChannel.TryGetValue(po.Channel, out var list))
-                    portalsByChannel[po.Channel] = list = new List<H4PortalObject>();
-                list.Add(po);
+                bridgeSet.Add((ao.X, ao.Y));
+                if (ao.DefName.EndsWith(".R", StringComparison.OrdinalIgnoreCase))
+                    bridgeSet.Add((ao.X + 1, ao.Y));
+                else if (ao.DefName.EndsWith(".L", StringComparison.OrdinalIgnoreCase))
+                    bridgeSet.Add((ao.X, ao.Y + 1));
             }
         }
 
-        var reachable = new bool[size, size];
+        // Separate Two-Way Gateways from One-Way Teleporters so Channel 2 Gateway NEVER falsely merges with Channel 2 Teleporter!
+        var twoWayByChannel = new Dictionary<int, List<H4PortalObject>>();
+        var oneWayInByChannel = new Dictionary<int, List<H4PortalObject>>();
+        var oneWayOutByChannel = new Dictionary<int, List<H4PortalObject>>();
+        var surfSubGates = new List<(int X, int Y)>();
+        var ugSubGates = new List<(int X, int Y)>();
+        var surfBoatWaterTiles = new HashSet<(int X, int Y)>();
+        foreach (var o in map.Objects)
+        {
+            if (o is H4PortalObject po)
+            {
+                var dict = po.Kind switch
+                {
+                    H4PortalKind.TwoWayGateway => twoWayByChannel,
+                    H4PortalKind.OneWayIn      => oneWayInByChannel,
+                    _                          => oneWayOutByChannel
+                };
+                if (!dict.TryGetValue(po.Channel, out var list))
+                    dict[po.Channel] = list = new List<H4PortalObject>();
+                list.Add(po);
+            }
+            else if (o is H4SubterraneanGateObject sg)
+            {
+                if (sg.Z == 0) surfSubGates.Add((sg.X, sg.Y));
+                else ugSubGates.Add((sg.X, sg.Y));
+            }
+            else if (o.Z == 0 && o is H4ShipyardObject sh)
+            {
+                // Mark adjacent lake/sea water tiles near any Shipyard as navigable!
+                for (int dy = -2; dy <= 4; dy++)
+                for (int dx = -2; dx <= 4; dx++)
+                {
+                    int wx = sh.X + dx, wy = sh.Y + dy;
+                    if (geom.IsInside(wx, wy) && geom.GetTile(layer, wx, wy).Terrain is H4Terrain.WaterShallow or H4Terrain.WaterDeep)
+                        surfBoatWaterTiles.Add((wx, wy));
+                }
+            }
+            else if (o.Z == 0 && o is H4ArmyObject army && army.ShipAlignment != 0xFF && army.Stacks.Count == 0)
+            {
+                surfBoatWaterTiles.Add((army.X, army.Y));
+            }
+        }
+
+        // Expand navigable inland lakes (any lake connected to a Shipyard or empty Boat is traversable on Z=0!)
+        var navigableWater = new bool[size, size];
+        if (!isOceanMap && surfBoatWaterTiles.Count > 0)
+        {
+            var wq = new Queue<(int X, int Y)>();
+            foreach (var wt in surfBoatWaterTiles)
+            {
+                if (geom.IsInside(wt.X, wt.Y) && !navigableWater[wt.X, wt.Y])
+                {
+                    navigableWater[wt.X, wt.Y] = true;
+                    wq.Enqueue(wt);
+                }
+            }
+            while (wq.Count > 0)
+            {
+                var (wx, wy) = wq.Dequeue();
+                foreach (var (dx, dy) in H4GridGeometry.Dirs4)
+                {
+                    int nx = wx + dx, ny = wy + dy;
+                    if (!geom.IsInside(nx, ny) || navigableWater[nx, ny]) continue;
+                    var nt = geom.GetTile(layer, nx, ny).Terrain;
+                    if (nt is H4Terrain.WaterShallow or H4Terrain.WaterDeep)
+                    {
+                        navigableWater[nx, ny] = true;
+                        wq.Enqueue((nx, ny));
+                    }
+                }
+            }
+        }
+
+        // Precompute underground connected components (Z=1) so BFS can travel Z=0 Gate -> Z=1 Cavern -> Z=0 Gate / Secret Portal!
+        var ugCompId = map.Layers.Count >= 2 ? new int[size, size] : null;
+        if (ugCompId != null && map.Layers.Count >= 2)
+        {
+            var ugLayer = map.Layers[1];
+            int nextComp = 1;
+            foreach (var (ux, uy) in geom.EnumerateAllCells())
+            {
+                if (ugCompId[ux, uy] != 0) continue;
+                var ut = geom.GetTile(ugLayer, ux, uy);
+                if (ut.CaveStone != H4CaveStone.None || ut.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow) continue;
+                var uq = new Queue<(int X, int Y)>();
+                ugCompId[ux, uy] = nextComp;
+                uq.Enqueue((ux, uy));
+                while (uq.Count > 0)
+                {
+                    var (cx, cy) = uq.Dequeue();
+                    foreach (var (dx, dy) in H4GridGeometry.Dirs8)
+                    {
+                        int nx = cx + dx, ny = cy + dy;
+                        if (!geom.IsInside(nx, ny) || ugCompId[nx, ny] != 0) continue;
+                        var nt = geom.GetTile(ugLayer, nx, ny);
+                        if (nt.CaveStone != H4CaveStone.None || nt.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow) continue;
+                        ugCompId[nx, ny] = nextComp;
+                        uq.Enqueue((nx, ny));
+                    }
+                }
+                nextComp++;
+            }
+        }
+
         var q = new Queue<(int X, int Y)>();
-        var visitedPortalChannels = new HashSet<int>();
+        var visitedTwoWay = new HashSet<int>();
+        var visitedOneWay = new HashSet<int>();
+        var visitedUgComps = new HashSet<int>();
         foreach (var g in startGates)
         {
             if (geom.IsInside(g.X, g.Y) && !reachable[g.X, g.Y])
@@ -46,22 +154,49 @@ public sealed partial class H4MapGenerator
             }
         }
 
-        void EnqueuePortalExits(int ch)
+        void EnqueueAroundSurfPoint(int px, int py)
         {
-            if (!visitedPortalChannels.Add(ch) || !portalsByChannel.TryGetValue(ch, out var exits)) return;
+            for (int dy = -2; dy <= 3; dy++)
+            for (int dx = -2; dx <= 3; dx++)
+            {
+                int ex = px + dx, ey = py + dy;
+                if (!geom.IsInside(ex, ey) || reachable[ex, ey] || blocked[ex, ey]) continue;
+                var et = geom.GetTile(layer, ex, ey).Terrain;
+                if (et is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
+                reachable[ex, ey] = true;
+                q.Enqueue((ex, ey));
+            }
+        }
+
+        void EnqueueUgComponent(int comp)
+        {
+            if (comp <= 0 || ugCompId == null || !visitedUgComps.Add(comp)) return;
+            foreach (var g in surfSubGates)
+                if (geom.IsInside(g.X, g.Y) && ugCompId[g.X, g.Y] == comp)
+                    EnqueueAroundSurfPoint(g.X, g.Y);
+            foreach (var kv in twoWayByChannel)
+            {
+                if (visitedTwoWay.Contains(kv.Key)) continue;
+                if (kv.Value.Any(p => p.Z == 1 && geom.IsInside(p.X, p.Y) && ugCompId[p.X, p.Y] == comp))
+                    EnqueueTwoWay(kv.Key);
+            }
+        }
+
+        void EnqueueTwoWay(int ch)
+        {
+            if (!visitedTwoWay.Add(ch) || !twoWayByChannel.TryGetValue(ch, out var exits)) return;
             foreach (var p in exits)
             {
-                for (int dy = -2; dy <= 3; dy++)
-                for (int dx = -2; dx <= 3; dx++)
-                {
-                    int ex = p.X + dx, ey = p.Y + dy;
-                    if (!geom.IsInside(ex, ey) || reachable[ex, ey] || blocked[ex, ey]) continue;
-                    var et = geom.GetTile(layer, ex, ey).Terrain;
-                    if (et is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
-                    reachable[ex, ey] = true;
-                    q.Enqueue((ex, ey));
-                }
+                if (p.Z == 0) EnqueueAroundSurfPoint(p.X, p.Y);
+                else if (ugCompId != null && geom.IsInside(p.X, p.Y)) EnqueueUgComponent(ugCompId[p.X, p.Y]);
             }
+        }
+
+        void EnqueueOneWay(int ch)
+        {
+            if (!visitedOneWay.Add(ch) || !oneWayOutByChannel.TryGetValue(ch, out var exits)) return;
+            foreach (var p in exits)
+                if (p.Z == 0) EnqueueAroundSurfPoint(p.X, p.Y);
         }
 
         while (q.Count > 0)
@@ -72,29 +207,54 @@ public sealed partial class H4MapGenerator
                 int nx = x + dx, ny = y + dy;
                 if (!geom.IsInside(nx, ny) || reachable[nx, ny]) continue;
                 var t = geom.GetTile(layer, nx, ny).Terrain;
-                bool isWaterTile = t is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver;
-                if (isWaterTile)
+                if (t == H4Terrain.WaterRiver)
                 {
-                    if (!isOceanMap && !bridgeSet.Contains((nx, ny))) continue;
+                    if (!bridgeSet.Contains((nx, ny))) continue;
                 }
-                else if (blocked[nx, ny])
+                else if (t is H4Terrain.WaterDeep or H4Terrain.WaterShallow)
+                {
+                    if (!isOceanMap && !navigableWater[nx, ny] && !bridgeSet.Contains((nx, ny))) continue;
+                }
+                else if (blocked[nx, ny] && !bridgeSet.Contains((nx, ny)))
                 {
                     continue;
                 }
                 reachable[nx, ny] = true;
                 q.Enqueue((nx, ny));
             }
-            // Traverse Two-Way Gateways & One-Way Teleporters so Portal Arena zones stay reachable!
-            foreach (var kv in portalsByChannel)
+            // Traverse Two-Way Gateways (strictly matched with Two-Way Gateways)
+            foreach (var kv in twoWayByChannel)
             {
-                if (visitedPortalChannels.Contains(kv.Key)) continue;
+                if (visitedTwoWay.Contains(kv.Key)) continue;
                 foreach (var p in kv.Value)
                 {
-                    if (p.Kind != H4PortalKind.OneWayOut && Math.Abs(p.X - x) <= 2 && Math.Abs(p.Y - y) <= 2)
+                    if (p.Z == 0 && Math.Abs(p.X - x) <= 2 && Math.Abs(p.Y - y) <= 2)
                     {
-                        EnqueuePortalExits(kv.Key);
+                        EnqueueTwoWay(kv.Key);
                         break;
                     }
+                }
+            }
+            // Traverse One-Way Teleporters (In -> Out only)
+            foreach (var kv in oneWayInByChannel)
+            {
+                if (visitedOneWay.Contains(kv.Key)) continue;
+                foreach (var p in kv.Value)
+                {
+                    if (p.Z == 0 && Math.Abs(p.X - x) <= 2 && Math.Abs(p.Y - y) <= 2)
+                    {
+                        EnqueueOneWay(kv.Key);
+                        break;
+                    }
+                }
+            }
+            // Traverse Subterranean Gates into Z=1 caverns
+            if (ugCompId != null)
+            {
+                foreach (var g in surfSubGates)
+                {
+                    if (Math.Abs(g.X - x) <= 2 && Math.Abs(g.Y - y) <= 2 && geom.IsInside(g.X, g.Y))
+                        EnqueueUgComponent(ugCompId[g.X, g.Y]);
                 }
             }
         }
@@ -121,10 +281,11 @@ public sealed partial class H4MapGenerator
                     return false;
                 if (ao.TypeName == "creature_bank" && ao.SubTypeName is "derelict_ship" or "shipwreck" or "pirate_islands")
                     return false;
+                if (ao.TypeName == "treasure" && ao.SubTypeName == "sea_chest")
+                    return false;
             }
             if (o is H4ArmyObject army)
             {
-                // Preserve Pirate Ships AND wild swimming Sea Monsters (52) / Mermaids (38) on water tiles!
                 if (army.ShipAlignment != 0xFF) return false;
                 if (army.Stacks.Any(s => s.CreatureId is 38 or 52)) return false;
                 if (geom.IsInside(army.X, army.Y) &&
@@ -133,6 +294,8 @@ public sealed partial class H4MapGenerator
             }
             return !IsObjectReachable(o);
         });
+
+        return reachable;
     }
 
     /// <summary>
@@ -147,7 +310,7 @@ public sealed partial class H4MapGenerator
         H4Map map, H4TerrainLayer layer, H4GridGeometry geom, RmgTemplate tpl,
         bool[,] occupied, bool[,] blocked, bool[,] roadMask, bool[,] isBorder,
         List<(int X, int Y)> townCenters, List<PlacedMicroBiomeInfo> placedMicroBiomes,
-        RmgGenerationOptions opts, Random rng)
+        RmgGenerationOptions opts, Random rng, bool[,]? reachableMask = null)
     {
         bool ru = opts.Language == H4Language.Russian;
         bool isEqui = opts.Profile == H4GameProfile.Equilibris351;
@@ -155,6 +318,10 @@ public sealed partial class H4MapGenerator
         int eventSeq = 1;
         var evOpts = opts.RandomEvents ?? new RandomEventOptions();
         int totalEvBudget = Math.Clamp(evOpts.TotalEvents, 0, 15);
+        double evGuardScale = Math.Clamp(opts.GuardMultiplier, 0.35, 3.5);
+        List<(ushort, ushort)> ScaleStacks(params (ushort Cid, int Cnt)[] raw)
+            => raw.Select(s => (s.Cid, (ushort)Math.Clamp((int)Math.Round(s.Cnt * evGuardScale), 1, 99))).ToList();
+        bool IsReach(int x, int y) => reachableMask == null || (geom.IsInside(x, y) && reachableMask[x, y]);
 
         // Distribute totalEvBudget cleanly across the enabled encounter categories (Pandora, Living Decor, Roadside)!
         var enabledCats = new List<int>(); // 0=Pandora, 1=LivingDecor, 2=Roadside
@@ -177,23 +344,37 @@ public sealed partial class H4MapGenerator
         targetDecor = Math.Min(targetDecor, 6);
         targetRoad  = Math.Min(targetRoad, 5);
 
-        ushort PickSafeArtifactId(int minTier, int maxTier)
+        // Strictly honors ArtifactMultiplier == 0, AllowedArtifactIds, excludes cursed Fizbin (69) & campaign blades (229/230),
+        // and participates in global artifact deduplication!
+        ushort? PickSafeArtifactId(int minTier, int maxTier, int x, int y)
         {
-            var pool = H4ArtifactCatalog.All
-                .Where(a => (!a.IsEquilibrisOnly || isEqui) && a.Tier >= minTier && a.Tier <= maxTier && a.ArtifactId is not (124 or 166) && a.ArtifactId < 248)
-                .ToList();
-            if (pool.Count == 0) return 91; // Horseshoe fallback
-            return pool[rng.Next(pool.Count)].ArtifactId;
+            if (opts.ArtifactMultiplier <= 0.001 || !H4ObjectCatalog.HasAllowedArtifact(opts.AllowedArtifactIds, isEqui))
+                return null;
+            bool IsEligible(H4ObjectCatalog.LoreArtifactSpec a)
+                => (!a.IsEquilibrisOnly || isEqui)
+                && a.ArtifactId is not (69 or 124 or 166 or 229 or 230 or 231)
+                && a.ArtifactId < 248
+                && (opts.AllowedArtifactIds == null || opts.AllowedArtifactIds.Contains(a.ArtifactId));
+
+            var pool = H4ArtifactCatalog.All.Where(a => a.Tier >= minTier && a.Tier <= maxTier && IsEligible(a)).ToList();
+            if (pool.Count == 0) pool = H4ArtifactCatalog.All.Where(IsEligible).ToList();
+            if (pool.Count == 0) return null;
+
+            int minUsed = pool.Min(a => H4ObjectCatalog.GetArtifactSpawnCount(a.ArtifactId));
+            var fresh = pool.Where(a => H4ObjectCatalog.GetArtifactSpawnCount(a.ArtifactId) == minUsed).ToList();
+            var pick = fresh[rng.Next(fresh.Count)];
+            H4ObjectCatalog.RegisterExternalArtifact(pick.ArtifactId, x, y, 0);
+            return pick.ArtifactId;
         }
 
-        // === 1. PANDORA'S BOXES (budgeted by evOpts.TotalEvents & EnablePandorasBoxes!) ===
+        // === 1. PANDORA'S BOXES (budgeted by evOpts.TotalEvents & EnablePandorasBoxes, strictly reachable!) ===
         var boxSpots = new List<(int X, int Y)>();
         var boxOutcomes = Enumerable.Range(0, 7).OrderBy(_ => rng.Next()).ToList();
-        for (int tries = 0; tries < 200 && boxSpots.Count < targetBoxes; tries++)
+        for (int tries = 0; tries < 240 && boxSpots.Count < targetBoxes; tries++)
         {
             int x = rng.Next(12, size - 12);
             int y = rng.Next(12, size - 12);
-            if (!geom.IsInsideWithMargin(x, y, 8) || occupied[x, y] || blocked[x, y] || roadMask[x, y] || isBorder[x, y]) continue;
+            if (!geom.IsInsideWithMargin(x, y, 8) || occupied[x, y] || blocked[x, y] || roadMask[x, y] || isBorder[x, y] || !IsReach(x, y)) continue;
             var t = geom.GetTile(layer, x, y).Terrain;
             if (t is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
             if (townCenters.Any(tc => (tc.X - x) * (tc.X - x) + (tc.Y - y) * (tc.Y - y) < 169)) continue;
@@ -201,47 +382,43 @@ public sealed partial class H4MapGenerator
 
             string evName = $"Pandora #{eventSeq++}";
             int roll = boxOutcomes[boxSpots.Count % boxOutcomes.Count];
-            H4PlacedEvent pe = roll switch
+            H4PlacedEvent pe;
+            if (roll == 2 && PickSafeArtifactId(2, 3, x, y) is ushort boxArt2)
             {
-                0 => new H4PlacedEvent
-                {
-                    Name = evName,
-                    Message = ru
-                        ? "Вы открываете шкатулку Пандоры — внутри забытая сокровищница (+3500 золота, +4 кристалла, +4 самоцвета)!"
-                        : "You open Pandora's Box and uncover a forgotten treasury (+3,500 Gold, +4 Crystal, +4 Gems)!",
-                    Gold = 3500, Crystal = 4, Gems = 4,
-                    Script = new H4ActSeq([new H4ActRemThis()])
-                },
-                1 => new H4PlacedEvent
-                {
-                    Name = evName,
-                    Message = ru
-                        ? "Из шкатулки Пандоры вырывается дух жадности! Ваша казна пустеет на 1500 золота."
-                        : "A greedy spirit bursts from Pandora's Box! Your treasury loses 1,500 Gold.",
-                    Gold = -1500,
-                    Script = new H4ActSeq([new H4ActRemThis()])
-                },
-                2 => new H4PlacedEvent
+                pe = new H4PlacedEvent
                 {
                     Name = evName,
                     Message = ru
                         ? "Внутри шкатулки Пандоры лежит древний артефакт, завёрнутый в бархат!"
                         : "Inside Pandora's Box lies an ancient artifact wrapped in velvet!",
-                    Script = new H4ActSeq([new H4ActGiveArtifact(PickSafeArtifactId(2, 3)), new H4ActRemThis()])
-                },
-                3 => new H4PlacedEvent
+                    Script = new H4ActSeq([new H4ActGiveArtifact(boxArt2), new H4ActRemThis()])
+                };
+            }
+            else if (roll == 3)
+            {
+                var boxArt3 = PickSafeArtifactId(3, 4, x, y);
+                var winActs = new List<H4ScriptAction>();
+                if (boxArt3 is ushort a3) winActs.Add(new H4ActGiveArtifact(a3));
+                else winActs.Add(new H4ActGiveMaterial(Gold: 4500));
+                winActs.Add(new H4ActRemThis());
+                pe = new H4PlacedEvent
                 {
                     Name = evName,
                     Message = ru
-                        ? "Ловушка! Из шкатулки Пандоры вырываются древние стражи! Одолейте их ради реликвии."
-                        : "Ambush! Ancient guardians burst from Pandora's Box! Defeat them to claim the relic.",
+                        ? (boxArt3.HasValue ? "Ловушка! Из шкатулки Пандоры вырываются древние стражи! Одолейте их ради реликвии."
+                                            : "Ловушка! Из шкатулки Пандоры вырываются древние стражи! Одолейте их ради клада (4500 золота).")
+                        : (boxArt3.HasValue ? "Ambush! Ancient guardians burst from Pandora's Box! Defeat them to claim the relic."
+                                            : "Ambush! Ancient guardians burst from Pandora's Box! Defeat them to claim 4,500 Gold."),
                     Script = new H4ActSeq([
-                        new H4ActCombat([(61, 6), (25, 10)],
-                            WinAction: new H4ActSeq([new H4ActGiveArtifact(PickSafeArtifactId(3, 4)), new H4ActRemThis()]),
+                        new H4ActCombat(ScaleStacks((61, 6), (25, 10)),
+                            WinAction: new H4ActSeq(winActs),
                             LossAction: new H4ActNoOp())
                     ])
-                },
-                4 => new H4PlacedEvent
+                };
+            }
+            else if (roll == 4 && PickSafeArtifactId(3, 4, x, y) is ushort boxArt4)
+            {
+                pe = new H4PlacedEvent
                 {
                     Name = evName,
                     Message = "",
@@ -251,28 +428,52 @@ public sealed partial class H4MapGenerator
                                : "Pandora's Box demands 1,500 Gold in exchange for a mystery artifact. Pay?",
                             YesAction: new H4ActIf(
                                 new H4CondMaterialsGte(0, 1500),
-                                new H4ActSeq([new H4ActTakeMaterial(Gold: 1500), new H4ActGiveArtifact(PickSafeArtifactId(3, 4)), new H4ActRemThis()]),
+                                new H4ActSeq([new H4ActTakeMaterial(Gold: 1500), new H4ActGiveArtifact(boxArt4), new H4ActRemThis()]),
                                 new H4ActText(ru ? "У вас недостаточно золота (нужно 1500)." : "You do not have enough Gold (1,500 required).")),
                             NoAction: new H4ActNoOp())
                     ])
-                },
-                5 => new H4PlacedEvent
+                };
+            }
+            else
+            {
+                pe = roll switch
                 {
-                    Name = evName,
-                    Message = ru
-                        ? "Ослепительный свет из шкатулки наполняет вашего героя древней силой (+1 уровень и +30 к здоровью навсегда)!"
-                        : "Radiant light from Pandora's Box empowers your hero (+1 Level and +30 permanent Max HP)!",
-                    Script = new H4ActSeq([new H4ActIncLevel(1), new H4ActIncMaxHp(30), new H4ActRemThis()])
-                },
-                _ => new H4PlacedEvent
-                {
-                    Name = evName,
-                    Message = ru
-                        ? "Вы разрушаете чары шкатулки и освобождаете пленённых воинов — они с радостью присоединяются к вашей армии!"
-                        : "You shatter the box's spell and free captive warriors — they eagerly join your army!",
-                    Script = new H4ActSeq([new H4ActGiveCreature(20, 12), new H4ActRemThis()]) // 12 Elves
-                }
-            };
+                    1 => new H4PlacedEvent
+                    {
+                        Name = evName,
+                        Message = ru
+                            ? "Из шкатулки Пандоры вырывается дух жадности! Ваша казна пустеет на 1500 золота."
+                            : "A greedy spirit bursts from Pandora's Box! Your treasury loses 1,500 Gold.",
+                        Gold = -1500,
+                        Script = new H4ActSeq([new H4ActRemThis()])
+                    },
+                    5 => new H4PlacedEvent
+                    {
+                        Name = evName,
+                        Message = ru
+                            ? "Ослепительный свет из шкатулки наполняет вашего героя древней силой (+1 уровень и +30 к здоровью навсегда)!"
+                            : "Radiant light from Pandora's Box empowers your hero (+1 Level and +30 permanent Max HP)!",
+                        Script = new H4ActSeq([new H4ActIncLevel(1), new H4ActIncMaxHp(30), new H4ActRemThis()])
+                    },
+                    6 => new H4PlacedEvent
+                    {
+                        Name = evName,
+                        Message = ru
+                            ? "Вы разрушаете чары шкатулки и освобождаете пленённых воинов — они с радостью присоединяются к вашей армии!"
+                            : "You shatter the box's spell and free captive warriors — they eagerly join your army!",
+                        Script = new H4ActSeq([new H4ActGiveCreature(20, 12), new H4ActRemThis()]) // 12 Elves
+                    },
+                    _ => new H4PlacedEvent
+                    {
+                        Name = evName,
+                        Message = ru
+                            ? "Вы открываете шкатулку Пандоры — внутри забытая сокровищница (+3500 золота, +4 кристалла, +4 самоцвета)!"
+                            : "You open Pandora's Box and uncover a forgotten treasury (+3,500 Gold, +4 Crystal, +4 Gems)!",
+                        Gold = 3500, Crystal = 4, Gems = 4,
+                        Script = new H4ActSeq([new H4ActRemThis()])
+                    }
+                };
+            }
 
             map.PlacedEvents.Add(pe);
             map.Objects.Add(new H4PandorasBoxObject { X = x, Y = y, Z = 0, EventName = evName });
@@ -280,11 +481,11 @@ public sealed partial class H4MapGenerator
             boxSpots.Add((x, y));
         }
 
-        // === 2. LIVING DECORATIONS & DEMOLITION SHORTCUT (budgeted by targetDecor!) ===
+        // === 2. LIVING DECORATIONS (strictly unoccupied & reachable — never overlaps guards/bridges/artifacts!) ===
         var triggerSpots = new List<(int X, int Y)>();
         bool CanPlaceTrigger(int tx, int ty)
         {
-            if (!geom.IsInsideWithMargin(tx, ty, 7) || blocked[tx, ty]) return false;
+            if (!geom.IsInsideWithMargin(tx, ty, 7) || blocked[tx, ty] || occupied[tx, ty] || !IsReach(tx, ty)) return false;
             var t = geom.GetTile(layer, tx, ty).Terrain;
             if (t is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) return false;
             if (townCenters.Any(tc => (tc.X - tx) * (tc.X - tx) + (tc.Y - ty) * (tc.Y - ty) < 144)) return false;
@@ -307,6 +508,7 @@ public sealed partial class H4MapGenerator
                     if (!CanPlaceTrigger(tx, ty)) continue;
                     if (builder(dec, tx, ty))
                     {
+                        occupied[tx, ty] = true;
                         triggerSpots.Add((tx, ty));
                         decorPlaced++;
                         return true;
@@ -323,139 +525,139 @@ public sealed partial class H4MapGenerator
             if (decorPlaced >= targetDecor) break;
             if (dk == 0)
             {
-                // (a) Undead Bone Ambush (detonates bones on win!)
-                TryPlaceNearDecor("skeleton", (sk, tx, ty) =>
-        {
-            string evName = $"BoneAmbush #{eventSeq++}";
-            string bombName = $"BoneBomb_{eventSeq}";
-            bool dragon = rng.NextDouble() < 0.30;
-            var stacks = dragon
-                ? new List<(ushort, ushort)> { (7, 1), (53, 18) }
-                : new List<(ushort, ushort)> { (53, 28), (25, 8) };
-            map.PlacedEvents.Add(new H4PlacedEvent
-            {
-                Name = evName,
-                Message = ru
-                    ? (dragon ? "Древние кости приходят в движение — из земли поднимается Костяной дракон и его свита!"
-                              : "Когда вы проходите мимо костей, они внезапно оживают — засада нежити!")
-                    : (dragon ? "The ancient bones rattle and fuse — a Bone Dragon and its retinue rise!"
-                              : "As you pass the scattered bones, they suddenly spring to life — an undead ambush!"),
-                Script = new H4ActSeq([
-                    new H4ActCombat(stacks,
-                        WinAction: new H4ActSeq([new H4ActDetonate(bombName), new H4ActGiveMaterial(Gold: dragon ? 2500 : 1200), new H4ActRemEvent()]),
-                        LossAction: new H4ActNoOp())
-                ])
-            });
-            map.Objects.Add(new H4BombObject { X = sk.X, Y = sk.Y, Z = 0, BombName = bombName });
-            map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
-            return true;
+                // (a) Undead Bone Ambush (H4DecorCatalog.Skeletons uses SubTypeName = "bones"!)
+                TryPlaceNearDecor("bones", (sk, tx, ty) =>
+                {
+                    string evName = $"BoneAmbush #{eventSeq++}";
+                    string bombName = $"BoneBomb_{eventSeq}";
+                    bool dragon = rng.NextDouble() < 0.30;
+                    var stacks = dragon
+                        ? ScaleStacks((7, 1), (53, 18))
+                        : ScaleStacks((53, 28), (25, 8));
+                    map.PlacedEvents.Add(new H4PlacedEvent
+                    {
+                        Name = evName,
+                        Message = ru
+                            ? (dragon ? "Древние кости приходят в движение — из земли поднимается Костяной дракон и его свита!"
+                                      : "Когда вы проходите мимо костей, они внезапно оживают — засада нежити!")
+                            : (dragon ? "The ancient bones rattle and fuse — a Bone Dragon and its retinue rise!"
+                                      : "As you pass the scattered bones, they suddenly spring to life — an undead ambush!"),
+                        Script = new H4ActSeq([
+                            new H4ActCombat(stacks,
+                                WinAction: new H4ActSeq([new H4ActDetonate(bombName), new H4ActGiveMaterial(Gold: dragon ? 2500 : 1200), new H4ActRemEvent()]),
+                                LossAction: new H4ActNoOp())
+                        ])
+                    });
+                    map.Objects.Add(new H4BombObject { X = sk.X, Y = sk.Y, Z = 0, BombName = bombName });
+                    map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
+                    return true;
                 });
             }
             else if (dk == 1)
             {
                 // (b) Gargoyle Column Ambush (detonates column on win!)
                 TryPlaceNearDecor("column", (col, tx, ty) =>
-        {
-            string evName = $"GargoyleAmbush #{eventSeq++}";
-            string bombName = $"ColBomb_{eventSeq}";
-            map.PlacedEvents.Add(new H4PlacedEvent
-            {
-                Name = evName,
-                Message = ru
-                    ? "Каменные крылья на вершине колонны трескаются — стая гаргулий пикирует на ваш отряд!"
-                    : "Stone wings crack atop the ancient column — a flock of Gargoyles swoops down!",
-                Script = new H4ActSeq([
-                    new H4ActCombat([(23, 16)],
-                        WinAction: new H4ActSeq([new H4ActDetonate(bombName), new H4ActGiveMaterial(Gold: 1000, Gems: 6), new H4ActRemEvent()]),
-                        LossAction: new H4ActNoOp())
-                ])
-            });
-            map.Objects.Add(new H4BombObject { X = col.X, Y = col.Y, Z = 0, BombName = bombName });
-            map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
-            return true;
+                {
+                    string evName = $"GargoyleAmbush #{eventSeq++}";
+                    string bombName = $"ColBomb_{eventSeq}";
+                    map.PlacedEvents.Add(new H4PlacedEvent
+                    {
+                        Name = evName,
+                        Message = ru
+                            ? "Каменные крылья на вершине колонны трескаются — стая гаргулий пикирует на ваш отряд!"
+                            : "Stone wings crack atop the ancient column — a flock of Gargoyles swoops down!",
+                        Script = new H4ActSeq([
+                            new H4ActCombat(ScaleStacks((23, 16)),
+                                WinAction: new H4ActSeq([new H4ActDetonate(bombName), new H4ActGiveMaterial(Gold: 1000, Gems: 6), new H4ActRemEvent()]),
+                                LossAction: new H4ActNoOp())
+                        ])
+                    });
+                    map.Objects.Add(new H4BombObject { X = col.X, Y = col.Y, Z = 0, BombName = bombName });
+                    map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
+                    return true;
                 });
             }
             else if (dk == 2)
             {
-                // (c) Burned Village Survivors (freed Crossbowmen join your army!)
-                TryPlaceNearDecor("burned_building", (_, tx, ty) =>
-        {
-            string evName = $"VillageSurvivors #{eventSeq++}";
-            map.PlacedEvents.Add(new H4PlacedEvent
-            {
-                Name = evName,
-                Message = ru
-                    ? "Среди пепелища сожжённой деревни вы находите выживших ополченцев — 18 арбалетчиков просятся под ваши знамёна!"
-                    : "Among the ashes of the burned village you find survivors — 18 Crossbowmen rally to your banner!",
-                Script = new H4ActSeq([new H4ActGiveCreature(11, 18), new H4ActRemEvent()])
-            });
-            map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
-            return true;
+                // (c) Burned Village Survivors (H4DecorCatalog.BurnedBuildings uses SubTypeName = "burnt_building"!)
+                TryPlaceNearDecor("burnt_building", (_, tx, ty) =>
+                {
+                    string evName = $"VillageSurvivors #{eventSeq++}";
+                    map.PlacedEvents.Add(new H4PlacedEvent
+                    {
+                        Name = evName,
+                        Message = ru
+                            ? "Среди пепелища сожжённой деревни вы находите выживших ополченцев — 18 арбалетчиков просятся под ваши знамёна!"
+                            : "Among the ashes of the burned village you find survivors — 18 Crossbowmen rally to your banner!",
+                        Script = new H4ActSeq([new H4ActGiveCreature(11, 18), new H4ActRemEvent()])
+                    });
+                    map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
+                    return true;
                 });
             }
             else if (dk == 3)
             {
-                // (d) Countryside Farm Wolf Raid (ask: help farmers fight wolves for gold + level!)
-                TryPlaceNearDecor("farm", (_, tx, ty) =>
-        {
-            string evName = $"FarmWolves #{eventSeq++}";
-            map.PlacedEvents.Add(new H4PlacedEvent
-            {
-                Name = evName,
-                Message = "",
-                Script = new H4ActSeq([
-                    new H4ActAsk(
-                        ru ? "Местные фермеры в панике: стая волков разоряет хозяйство! Поможете прогнать зверей за награду?"
-                           : "Local farmers cry for help: a wolf pack is raiding their pastures! Drive them off for a reward?",
-                        YesAction: new H4ActCombat([(64, 24)],
-                            WinAction: new H4ActSeq([
-                                new H4ActText(ru ? "Фермеры благодарны за спасение! Вы получаете 1500 золота, а ваш герой набирается опыта (+1 уровень)."
-                                                 : "The grateful farmers cheer! You receive 1,500 Gold and your hero gains +1 Level."),
-                                new H4ActGiveMaterial(Gold: 1500),
-                                new H4ActIncLevel(1),
-                                new H4ActRemEvent()
-                            ]),
-                            LossAction: new H4ActNoOp()),
-                        NoAction: new H4ActNoOp())
-                ])
-            });
-            map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
-            return true;
+                // (d) Countryside Farm Wolf Raid (H4DecorCatalog.Farms uses SubTypeName = "crops"!)
+                TryPlaceNearDecor("crops", (_, tx, ty) =>
+                {
+                    string evName = $"FarmWolves #{eventSeq++}";
+                    map.PlacedEvents.Add(new H4PlacedEvent
+                    {
+                        Name = evName,
+                        Message = "",
+                        Script = new H4ActSeq([
+                            new H4ActAsk(
+                                ru ? "Местные фермеры в панике: стая волков разоряет хозяйство! Поможете прогнать зверей за награду?"
+                                   : "Local farmers cry for help: a wolf pack is raiding their pastures! Drive them off for a reward?",
+                                YesAction: new H4ActCombat(ScaleStacks((64, 24)),
+                                    WinAction: new H4ActSeq([
+                                        new H4ActText(ru ? "Фермеры благодарны за спасение! Вы получаете 1500 золота, а ваш герой набирается опыта (+1 уровень)."
+                                                         : "The grateful farmers cheer! You receive 1,500 Gold and your hero gains +1 Level."),
+                                        new H4ActGiveMaterial(Gold: 1500),
+                                        new H4ActIncLevel(1),
+                                        new H4ActRemEvent()
+                                    ]),
+                                    LossAction: new H4ActNoOp()),
+                                NoAction: new H4ActNoOp())
+                        ])
+                    });
+                    map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
+                    return true;
                 });
             }
             else if (dk == 4)
             {
                 // (e) Mystic Mushroom / Geyser Blessing (+25 Max HP or +3 Damage permanently!)
                 bool placedMystic = TryPlaceNearDecor("mushroom", (_, tx, ty) =>
-        {
-            string evName = $"MysticGrove #{eventSeq++}";
-            map.PlacedEvents.Add(new H4PlacedEvent
-            {
-                Name = evName,
-                Message = ru
-                    ? "Магические споры грибного круга окутывают героя — его жизненная сила навсегда возрастает (+25 к макс. здоровью)!"
-                    : "Arcane spores from the fairy mushroom ring surround your hero (+25 permanent Max HP)!",
-                Script = new H4ActSeq([new H4ActIncMaxHp(25), new H4ActRemEvent()])
-            });
-            map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
-            return true;
-        });
+                {
+                    string evName = $"MysticGrove #{eventSeq++}";
+                    map.PlacedEvents.Add(new H4PlacedEvent
+                    {
+                        Name = evName,
+                        Message = ru
+                            ? "Магические споры грибного круга окутывают героя — его жизненная сила навсегда возрастает (+25 к макс. здоровью)!"
+                            : "Arcane spores from the fairy mushroom ring surround your hero (+25 permanent Max HP)!",
+                        Script = new H4ActSeq([new H4ActIncMaxHp(25), new H4ActRemEvent()])
+                    });
+                    map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
+                    return true;
+                });
                 if (!placedMystic)
                 {
                     TryPlaceNearDecor("geyser", (_, tx, ty) =>
-            {
-                string evName = $"GeyserBlessing #{eventSeq++}";
-                map.PlacedEvents.Add(new H4PlacedEvent
-                {
-                    Name = evName,
-                    Message = ru
-                        ? "Жар древнего гейзера закаляет оружие вашего героя (+3 к урону в ближнем и дальнем бою навсегда)!"
-                        : "The ancient geyser's volcanic heat tempers your hero's weapons (+3 permanent Damage)!",
-                    Script = new H4ActSeq([new H4ActIncDamage(3), new H4ActRemEvent()])
-                });
-                map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
-                return true;
-            });
+                    {
+                        string evName = $"GeyserBlessing #{eventSeq++}";
+                        map.PlacedEvents.Add(new H4PlacedEvent
+                        {
+                            Name = evName,
+                            Message = ru
+                                ? "Жар древнего гейзера закаляет оружие вашего героя (+3 к урону в ближнем и дальнем бою навсегда)!"
+                                : "The ancient geyser's volcanic heat tempers your hero's weapons (+3 permanent Damage)!",
+                            Script = new H4ActSeq([new H4ActIncDamage(3), new H4ActRemEvent()])
+                        });
+                        map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
+                        return true;
+                    });
                 }
             }
         }
@@ -474,17 +676,24 @@ public sealed partial class H4MapGenerator
             if (!CanPlaceTrigger(tx, ty)) continue;
             string evName = $"RoadEvent #{eventSeq++}";
             int kind = roadPick[roadPlaced];
-            H4PlacedEvent pe = kind switch
+            H4PlacedEvent pe;
+            if (kind == 0 && PickSafeArtifactId(1, 2, tx, ty) is ushort hermitArt)
             {
-                0 => new H4PlacedEvent
+                pe = new H4PlacedEvent
                 {
                     Name = evName,
                     Message = ru
                         ? "Странствующий отшельник выходит из тени деревьев и безвозмездно вручает вам редкий артефакт!"
                         : "A wandering hermit steps from the roadside and gifts you a gleaming artifact!",
-                    Script = new H4ActSeq([new H4ActGiveArtifact(PickSafeArtifactId(1, 2)), new H4ActRemEvent()])
-                },
-                1 => new H4PlacedEvent
+                    Script = new H4ActSeq([new H4ActGiveArtifact(hermitArt), new H4ActRemEvent()])
+                };
+            }
+            else if (kind == 1)
+            {
+                var tollCombat = new H4ActCombat(ScaleStacks((3, 24), (46, 14)),
+                    WinAction: new H4ActSeq([new H4ActGiveMaterial(Gold: 1600), new H4ActRemEvent()]),
+                    LossAction: new H4ActNoOp());
+                pe = new H4PlacedEvent
                 {
                     Name = evName,
                     Message = "",
@@ -492,13 +701,21 @@ public sealed partial class H4MapGenerator
                         new H4ActAsk(
                             ru ? "Разбойники перекрыли дорогу и требуют 800 золота за проезд. Откупиться? (Нет — вступить в бой)"
                                : "Highwaymen block the road and demand 800 Gold toll. Pay them? (No = fight!)",
-                            YesAction: new H4ActSeq([new H4ActTakeMaterial(Gold: 800), new H4ActRemEvent()]),
-                            NoAction: new H4ActCombat([(3, 24), (46, 14)],
-                                WinAction: new H4ActSeq([new H4ActGiveMaterial(Gold: 1600), new H4ActRemEvent()]),
-                                LossAction: new H4ActNoOp()))
+                            YesAction: new H4ActIf(
+                                new H4CondMaterialsGte(0, 800),
+                                new H4ActSeq([new H4ActTakeMaterial(Gold: 800), new H4ActRemEvent()]),
+                                new H4ActSeq([
+                                    new H4ActText(ru ? "У вас нет 800 золота — разбойники бросаются в атаку!"
+                                                     : "You don't have 800 Gold — the highwaymen attack!"),
+                                    tollCombat
+                                ])),
+                            NoAction: tollCombat)
                     ])
-                },
-                2 => new H4PlacedEvent
+                };
+            }
+            else if (kind == 2)
+            {
+                pe = new H4PlacedEvent
                 {
                     Name = evName,
                     Message = "",
@@ -512,60 +729,86 @@ public sealed partial class H4MapGenerator
                                 new H4ActText(ru ? "Алтарь молчит — в вашей казне меньше 2000 золота." : "The altar stays silent — you have less than 2,000 Gold.")),
                             NoAction: new H4ActNoOp())
                     ])
-                },
-                3 => new H4PlacedEvent
+                };
+            }
+            else if (kind == 3)
+            {
+                var assArt = PickSafeArtifactId(2, 3, tx, ty);
+                var winList = new List<H4ScriptAction>
+                {
+                    new H4ActText(ru
+                        ? (assArt.HasValue ? "Ассасины повержены! В их тайнике вы находите контракт, артефакт и 2000 золота."
+                                           : "Ассасины повержены! В их тайнике вы находите контракт и 3500 золота.")
+                        : (assArt.HasValue ? "The assassins fall! You recover their contract, an artifact, and 2,000 Gold."
+                                           : "The assassins fall! You recover their contract and 3,500 Gold."))
+                };
+                if (assArt is ushort aId) winList.Add(new H4ActGiveArtifact(aId));
+                winList.Add(new H4ActGiveMaterial(Gold: assArt.HasValue ? 2000 : 3500));
+                winList.Add(new H4ActIncExp(2000));
+                winList.Add(new H4ActRemEvent());
+                pe = new H4PlacedEvent
                 {
                     Name = evName,
                     Message = ru
                         ? "Засада Гильдии Ассасинов! Из тени выскакивают наёмные убийцы, подосланные неизвестным заказчиком!"
                         : "Assassin's Guild Ambush! Hired killers leap from the shadows on a secret contract!",
                     Script = new H4ActSeq([
-                        new H4ActCombat([(61, 4), (3, 18), (11, 12)],
-                            WinAction: new H4ActSeq([
-                                new H4ActText(ru ? "Ассасины повержены! В их тайнике вы находите контракт, артефакт и 2000 золота."
-                                                 : "The assassins fall! You recover their contract, an artifact, and 2,000 Gold."),
-                                new H4ActGiveArtifact(PickSafeArtifactId(2, 3)),
-                                new H4ActGiveMaterial(Gold: 2000),
-                                new H4ActIncExp(2000),
-                                new H4ActRemEvent()
-                            ]),
+                        new H4ActCombat(ScaleStacks((61, 4), (3, 18), (11, 12)),
+                            WinAction: new H4ActSeq(winList),
                             LossAction: new H4ActNoOp())
                     ])
-                },
-                _ => new H4PlacedEvent
+                };
+            }
+            else
+            {
+                pe = new H4PlacedEvent
                 {
                     Name = evName,
                     Message = ru
                         ? "Праздничная ярмарка на тракте! Барды и торговцы чествуют вашу армию: +3 к морали, +3 к удаче и +2500 опыта!"
                         : "A roadside Festival of Fortune! Bards and merchants cheer your army: +3 Morale, +3 Luck, and +2,500 XP!",
                     Script = new H4ActSeq([new H4ActIncMorale(3), new H4ActIncLuck(3), new H4ActIncExp(2500), new H4ActRemEvent()])
-                }
-            };
+                };
+            }
 
             map.PlacedEvents.Add(pe);
             map.Objects.Add(new H4EventTriggerObject { X = tx, Y = ty, Z = 0, EventName = evName });
+            occupied[tx, ty] = true;
             triggerSpots.Add((tx, ty));
             roadPlaced++;
         }
 
-        // === 3b. SEER'S HUT MINI-QUESTS (Alchemist's Exchange + Bounty Hunter's Contract!) ===
-        int half = size / 2;
-        bool placedAlchemist = !evOpts.EnableSeerMiniQuests, placedBounty = !evOpts.EnableSeerMiniQuests;
-        for (int tries = 0; tries < 180 && (!placedAlchemist || !placedBounty); tries++)
+        // === 3b. SEER'S HUT MINI-QUESTS (strict 2x2 dry/unblocked/no-road/reachable check!) ===
+        bool IsHut2x2Free(int hx, int hy)
+        {
+            if (!geom.IsInsideWithMargin(hx, hy, 8)) return false;
+            if (!IsReach(hx, hy)) return false;
+            for (int dy = 0; dy <= 1; dy++)
+            for (int dx = 0; dx <= 1; dx++)
+            {
+                int cx = hx + dx, cy = hy + dy;
+                if (!geom.IsInside(cx, cy) || occupied[cx, cy] || blocked[cx, cy] || roadMask[cx, cy] || isBorder[cx, cy])
+                    return false;
+                var ct = geom.GetTile(layer, cx, cy).Terrain;
+                if (ct is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver)
+                    return false;
+            }
+            return true;
+        }
+
+        bool placedAlchemist = !evOpts.EnableSeerMiniQuests || totalEvBudget == 0;
+        bool placedBounty = !evOpts.EnableSeerMiniQuests || totalEvBudget == 0;
+        for (int tries = 0; tries < 220 && (!placedAlchemist || !placedBounty); tries++)
         {
             int sx = rng.Next(14, size - 14);
             int sy = rng.Next(14, size - 14);
-            if (!geom.IsInsideWithMargin(sx, sy, 8)) continue;
-            if (occupied[sx, sy] || blocked[sx, sy] || roadMask[sx, sy] || isBorder[sx, sy]) continue;
-            if (occupied[sx + 1, sy] || blocked[sx + 1, sy] || occupied[sx, sy + 1] || blocked[sx, sy + 1] || occupied[sx + 1, sy + 1] || blocked[sx + 1, sy + 1]) continue;
+            if (!IsHut2x2Free(sx, sy)) continue;
             var st = geom.GetTile(layer, sx, sy).Terrain;
-            if (st is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
             if (townCenters.Any(tc => (tc.X - sx) * (tc.X - sx) + (tc.Y - sy) * (tc.Y - sy) < 225)) continue;
 
             if (!placedAlchemist)
             {
-                ushort rewardArt = PickSafeArtifactId(3, 3);
-                // Pick a distinct thematic Seer's Hut model (never Shop!) matching biome/role:
+                var rewardArt = PickSafeArtifactId(3, 3, sx, sy);
                 var (aDef, aSubId, aSubName) = st switch
                 {
                     H4Terrain.Snow or H4Terrain.Ice => ("Seer's hut.Igloo", (ushort)5, "igloo"),
@@ -575,23 +818,28 @@ public sealed partial class H4MapGenerator
                         ? ("Seer's hut.Point of Power", (ushort)14, "point_of_power")
                         : ("Seer's hut.Earthy", (ushort)2, "earthly")
                 };
+                var alchActs = new List<H4ScriptAction> { new H4ActTakeMaterial(Sulfur: 10, Target: 1) };
+                if (rewardArt is ushort rArt) alchActs.Add(new H4ActGiveArtifact(rArt, Target: 1));
+                else alchActs.Add(new H4ActGiveMaterial(Gold: 4000, Target: 1));
+                alchActs.Add(new H4ActIncExp(2500, Target: 1));
+                alchActs.Add(new H4ActText(ru
+                    ? (rewardArt.HasValue ? "Алхимик с восторгом забирает серу и вручает вам могущественный артефакт (+2500 опыта)!"
+                                          : "Алхимик с восторгом забирает серу и платит вам 4000 золота (+2500 опыта)!")
+                    : (rewardArt.HasValue ? "The alchemist eagerly takes the Sulfur and hands you a Major Artifact (+2,500 XP)!"
+                                          : "The alchemist eagerly takes the Sulfur and pays you 4,000 Gold (+2,500 XP)!")));
                 map.Objects.Add(new H4SeersHutObject
                 {
                     X = sx, Y = sy, Z = 0,
                     DefName = aDef, SubTypeId = aSubId, SubTypeName = aSubName,
                     CustomName = ru ? "Хижина Алхимика" : "Alchemist's Hut",
                     QuestMessage = ru
-                        ? "Принеси мне 10 серы — и я выменяю её на могущественный артефакт и щедро награжу опытом!"
-                        : "Bring me 10 Sulfur — and I will trade it for a Major Artifact and generous experience!",
+                        ? (rewardArt.HasValue ? "Принеси мне 10 серы — и я выменяю её на могущественный артефакт и щедро награжу опытом!"
+                                              : "Принеси мне 10 серы — и я заплачу 4000 золота и щедро награжу опытом!")
+                        : (rewardArt.HasValue ? "Bring me 10 Sulfur — and I will trade it for a Major Artifact and generous experience!"
+                                              : "Bring me 10 Sulfur — and I will pay 4,000 Gold and generous experience!"),
                     EncounteredAction = H4ScriptAction.EmptySeq,
                     QuestCondition = new H4CondMaterialsGte(4, 10, Target: 1), // 4 = Sulfur
-                    CompletionAction = new H4ActSeq([
-                        new H4ActTakeMaterial(Sulfur: 10, Target: 1),
-                        new H4ActGiveArtifact(rewardArt, Target: 1),
-                        new H4ActIncExp(2500, Target: 1),
-                        new H4ActText(ru ? "Алхимик с восторгом забирает серу и вручает вам могущественный артефакт (+2500 опыта)!"
-                                         : "The alchemist eagerly takes the Sulfur and hands you a Major Artifact (+2,500 XP)!")
-                    ])
+                    CompletionAction = new H4ActSeq(alchActs)
                 });
                 MarkRect(blocked, size, sx, sy, sx + 1, sy + 1);
                 MarkRect(occupied, size, sx - 1, sy - 1, sx + 2, sy + 2);
@@ -599,9 +847,8 @@ public sealed partial class H4MapGenerator
             }
             else if (!placedBounty)
             {
-                ushort rewardArt = PickSafeArtifactId(3, 4);
+                var rewardArt = PickSafeArtifactId(3, 4, sx, sy);
                 string doneVar = "BountyContractDone";
-                // Pick a distinct rustic lodge/house/mansion model (never Shop!):
                 (string Def, ushort Id, string Sub)[] bountyModels =
                 [
                     ("Seer's hut.House",              7,  "normal_house"),
@@ -612,31 +859,33 @@ public sealed partial class H4MapGenerator
                 var bMod = st is H4Terrain.Snow or H4Terrain.Ice
                     ? (Def: "Seer's hut.Igloo", Id: (ushort)5, Sub: "igloo")
                     : bountyModels[rng.Next(bountyModels.Length)];
+                var bountyWinActs = new List<H4ScriptAction> { new H4ActSetBool(doneVar, true) };
+                if (rewardArt is ushort bArt) bountyWinActs.Add(new H4ActGiveArtifact(bArt, Target: 1));
+                bountyWinActs.Add(new H4ActGiveMaterial(Gold: rewardArt.HasValue ? 3000 : 5500, Target: 1));
+                bountyWinActs.Add(new H4ActIncExp(3000, Target: 1));
+                bountyWinActs.Add(new H4ActText(ru
+                    ? (rewardArt.HasValue ? "Контракт выполнен! Вы получаете редкий артефакт, 3000 золота и +3000 опыта!"
+                                          : "Контракт выполнен! Вы получаете 5500 золота и +3000 опыта!")
+                    : (rewardArt.HasValue ? "Contract complete! You claim a rare artifact, 3,000 Gold, and +3,000 XP!"
+                                          : "Contract complete! You claim 5,500 Gold and +3,000 XP!")));
                 map.Objects.Add(new H4SeersHutObject
                 {
                     X = sx, Y = sy, Z = 0,
                     DefName = bMod.Def, SubTypeId = bMod.Id, SubTypeName = bMod.Sub,
                     CustomName = ru ? "Охотник за головами" : "Bounty Hunter's Lodge",
                     QuestMessage = ru
-                        ? "Контракт на опасных чудовищ: одолейте банду циклопов и огров-магов ради реликвии и 3000 золота!"
-                        : "Monster bounty contract: defeat a gang of Cyclopes & Ogre Mages for a Relic and 3,000 Gold!",
+                        ? "Контракт на опасных чудовищ: одолейте банду циклопов и огров-магов ради щедрой награды!"
+                        : "Monster bounty contract: defeat a gang of Cyclopes & Ogre Mages for a generous reward!",
                     EncounteredAction = new H4ActSeq([
                         new H4ActIf(
                             new H4CondVar(doneVar),
                             new H4ActText(ru ? "Охотник кивает вам: «Контракт уже выполнен, спасибо за помощь!»"
                                              : "The bounty hunter nods: 'Contract already completed, well fought!'"),
                             new H4ActAsk(
-                                ru ? "Охотник за головами предлагает контракт: сразиться прямо сейчас с бандой (2 Циклопа и 8 Огров-магов) за редкий артефакт и 3000 золота?"
-                                   : "Bounty Hunter's Contract: fight a dangerous gang (2 Cyclopes & 8 Ogre Mages) right now for a rare artifact and 3,000 Gold?",
-                                YesAction: new H4ActCombat([(13, 2), (45, 8)],
-                                    WinAction: new H4ActSeq([
-                                        new H4ActSetBool(doneVar, true),
-                                        new H4ActGiveArtifact(rewardArt, Target: 1),
-                                        new H4ActGiveMaterial(Gold: 3000, Target: 1),
-                                        new H4ActIncExp(3000, Target: 1),
-                                        new H4ActText(ru ? "Контракт выполнен! Вы получаете редкий артефакт, 3000 золота и +3000 опыта!"
-                                                         : "Contract complete! You claim a rare artifact, 3,000 Gold, and +3,000 XP!")
-                                    ]),
+                                ru ? "Охотник за головами предлагает контракт: сразиться прямо сейчас с бандой циклопов и огров-магов за награду?"
+                                   : "Bounty Hunter's Contract: fight a dangerous gang of Cyclopes & Ogre Mages right now for the bounty?",
+                                YesAction: new H4ActCombat(ScaleStacks((13, 2), (45, 8)),
+                                    WinAction: new H4ActSeq(bountyWinActs),
                                     LossAction: new H4ActNoOp()),
                                 NoAction: H4ScriptAction.EmptySeq))
                     ]),
@@ -649,10 +898,11 @@ public sealed partial class H4MapGenerator
             }
         }
 
-        // === 3c. ORGANIC DEMOLITION SHORTCUTS (0..2 situational events per map, NEVER fake rock circles!) & WORLD COURIER ===
-        if (evOpts.EnableCourierAndTimedPass)
+        // === 3c. ORGANIC DEMOLITION SHORTCUTS & WORLD COURIER (honoring TotalEvents > 0 & Portal Arena walls!) ===
+        if (evOpts.EnableCourierAndTimedPass && totalEvBudget > 0)
         {
-            PlaceOrganicDemolitionEvents(map, layer, geom, occupied, blocked, roadMask, isBorder, townCenters, placedMicroBiomes, triggerSpots, ref eventSeq, ru, rng);
+            bool isPortalArena = !tpl.Connections.Any(c => !c.IsPortal) && tpl.Connections.Any(c => c.IsPortal);
+            PlaceOrganicDemolitionEvents(map, layer, geom, occupied, blocked, roadMask, isBorder, townCenters, placedMicroBiomes, triggerSpots, ref eventSeq, ru, rng, reachableMask, allowBorderPassShortcut: !isPortalArena && opts.Balance?.EnforceBalance != true);
 
             H4MapTimedEvent[] courierPool =
             [
@@ -678,10 +928,10 @@ public sealed partial class H4MapGenerator
                 {
                     Name = "Treasury Audit Error",
                     Message = ru
-                        ? "Прибыл гонец из столицы: из-за ошибки казначеев в учёте казна несёт убыток в 500 золота каждую неделю!"
-                        : "A royal courier arrives: due to a treasury accounting error, your kingdom loses 500 Gold every week!",
-                    FirstDay = (ushort)rng.Next(10, 16), RepeatInterval = 7, PlayerMask = 0x3F, HumanAiFlags = 0x01,
-                    Gold = -500
+                        ? "Прибыл гонец из столицы: из-за ошибки казначеев в учёте казна понесла разовый убыток в 900 золота!"
+                        : "A royal courier arrives: due to a treasury accounting error, your kingdom suffers a one-time loss of 900 Gold!",
+                    FirstDay = (ushort)rng.Next(10, 16), RepeatInterval = 0, PlayerMask = 0x3F, HumanAiFlags = 0x01,
+                    Gold = -900
                 },
                 new()
                 {
@@ -699,46 +949,64 @@ public sealed partial class H4MapGenerator
 
     /// <summary>
     /// Independent Month-2 Dynamic Victory Condition (Grail, Central Citadel, or Legendary Boss) —
-    /// always honors opts.VictoryMode even when Random RPG Events are disabled!
+    /// deterministic in multiplayer (zero AutoSurprise per-player desync!), tracks exact BossSlayer/GrailBuilder,
+    /// alerts every human player individually on Citadel capture, and strictly stays inside the HoMM 4 diamond!
     /// </summary>
     private void PopulateDynamicVictoryCondition(
         H4Map map, H4TerrainLayer layer, H4GridGeometry geom, RmgTemplate tpl,
         bool[,] occupied, bool[,] blocked, bool[,] roadMask, bool[,] isBorder,
-        List<(int X, int Y)> townCenters, RmgGenerationOptions opts, Random rng)
+        List<(int X, int Y)> townCenters, RmgGenerationOptions opts, Random rng, bool[,]? reachableMask = null)
     {
         if (opts.VictoryMode == DynamicVictoryMode.ClassicOnly)
+            return;
+
+        bool guaranteedVc = opts.VictoryMode != DynamicVictoryMode.AutoSurprise;
+        // Roll the 28% Month-2 AutoSurprise chance ONCE at generation time so all human players stay 100% synced!
+        if (!guaranteedVc && rng.NextDouble() >= 0.28)
             return;
 
         bool ru = opts.Language == H4Language.Russian;
         bool isEqui = opts.Profile == H4GameProfile.Equilibris351;
         int size = geom.Size;
         int half = size / 2;
+        double vcGuardScale = Math.Clamp(opts.GuardMultiplier, 0.35, 3.5);
+        bool IsReach(int x, int y) => reachableMask == null || (geom.IsInside(x, y) && reachableMask[x, y]);
 
-        ushort PickSafeArtifactId(int minTier, int maxTier)
+        ushort? PickSafeArtifactId(int minTier, int maxTier, int x, int y)
         {
-            var pool = H4ArtifactCatalog.All
-                .Where(a => (!a.IsEquilibrisOnly || isEqui) && a.Tier >= minTier && a.Tier <= maxTier && a.ArtifactId is not (124 or 166) && a.ArtifactId < 248 && (opts.AllowedArtifactIds == null || opts.AllowedArtifactIds.Contains(a.ArtifactId)))
-                .ToList();
-            if (pool.Count == 0) return 91; // Horseshoe fallback
-            return pool[rng.Next(pool.Count)].ArtifactId;
+            if (opts.ArtifactMultiplier <= 0.001 || !H4ObjectCatalog.HasAllowedArtifact(opts.AllowedArtifactIds, isEqui))
+                return null;
+            bool IsEligible(H4ObjectCatalog.LoreArtifactSpec a)
+                => (!a.IsEquilibrisOnly || isEqui)
+                && a.ArtifactId is not (69 or 124 or 166 or 229 or 230 or 231)
+                && a.ArtifactId < 248
+                && (opts.AllowedArtifactIds == null || opts.AllowedArtifactIds.Contains(a.ArtifactId));
+
+            var pool = H4ArtifactCatalog.All.Where(a => a.Tier >= minTier && a.Tier <= maxTier && IsEligible(a)).ToList();
+            if (pool.Count == 0) pool = H4ArtifactCatalog.All.Where(IsEligible).ToList();
+            if (pool.Count == 0) return null;
+
+            int minUsed = pool.Min(a => H4ObjectCatalog.GetArtifactSpawnCount(a.ArtifactId));
+            var fresh = pool.Where(a => H4ObjectCatalog.GetArtifactSpawnCount(a.ArtifactId) == minUsed).ToList();
+            var pick = fresh[rng.Next(fresh.Count)];
+            H4ObjectCatalog.RegisterExternalArtifact(pick.ArtifactId, x, y, 0);
+            return pick.ArtifactId;
         }
 
-        bool guaranteedVc = opts.VictoryMode != DynamicVictoryMode.AutoSurprise;
         ushort vcDay = (ushort)(guaranteedVc ? rng.Next(28, 36) : rng.Next(28, 43));
-        H4ScriptCondition vcTriggerCond = guaranteedVc
-            ? new H4CondTrue()
-            : new H4CondRandGt(0, 100, 72); // ~28% chance — genuine Month-2 surprise, not every game!
 
-        // Find a neutral town closest to the map center for the "Conquer Central Citadel" victory quest
+        // Find a reachable neutral town closest to the map center for "Conquer Central Citadel"
         H4MapObject? centralNeutralTown = map.Objects
-            .Where(o => o.Z == 0 && ((o is H4TownObject t && t.Owner == H4PlayerColor.Neutral) || (o is H4RandomTownObject rt && rt.Owner == H4PlayerColor.Neutral)))
+            .Where(o => o.Z == 0
+                && ((o is H4TownObject t && t.Owner == H4PlayerColor.Neutral) || (o is H4RandomTownObject rt && rt.Owner == H4PlayerColor.Neutral))
+                && (reachableMask == null || Enumerable.Range(-2, 10).Any(dy => Enumerable.Range(-2, 10).Any(dx => geom.IsInside(o.X + dx, o.Y + dy) && reachableMask[o.X + dx, o.Y + dy]))))
             .OrderBy(o => (o.X - half) * (o.X - half) + (o.Y - half) * (o.Y - half))
             .FirstOrDefault();
 
         int vcChoice = opts.VictoryMode switch
         {
             DynamicVictoryMode.AlwaysGrail   => 0,
-            DynamicVictoryMode.AlwaysCitadel => centralNeutralTown != null ? 1 : 0,
+            DynamicVictoryMode.AlwaysCitadel => centralNeutralTown != null ? 1 : 2,
             DynamicVictoryMode.AlwaysBoss    => 2,
             _ => rng.Next(centralNeutralTown != null ? 3 : 2) switch
             {
@@ -750,18 +1018,26 @@ public sealed partial class H4MapGenerator
 
         if (vcChoice == 2)
         {
-            // Place a visible, named "Lair of the Dark Overlord" (Seer's Hut with Ask -> Boss Legion Combat) near the center!
+            // Place "Lair of the Dark Overlord" strictly INSIDE the HoMM 4 diamond, reachable & clear of roads/water on ALL 4 cells!
             (int BX, int BY)? bossPos = null;
-            for (int r = 2; r < size / 3 && bossPos == null; r += 2)
+            for (int r = 2; r < size / 2 && bossPos == null; r += 2)
             {
-                for (int tries = 0; tries < 24; tries++)
+                for (int tries = 0; tries < 36; tries++)
                 {
                     int bx = Math.Clamp(half + rng.Next(-r, r + 1), 12, size - 14);
                     int by = Math.Clamp(half + rng.Next(-r, r + 1), 12, size - 14);
-                    if (occupied[bx, by] || blocked[bx, by] || roadMask[bx, by] || isBorder[bx, by]) continue;
-                    if (occupied[bx + 1, by] || blocked[bx + 1, by] || occupied[bx, by + 1] || blocked[bx, by + 1] || occupied[bx + 1, by + 1] || blocked[bx + 1, by + 1]) continue;
-                    var bt = geom.GetTile(layer, bx, by).Terrain;
-                    if (bt is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
+                    if (!geom.IsInsideWithMargin(bx, by, 7) || !IsReach(bx, by)) continue;
+                    bool ok2x2 = true;
+                    for (int dy = 0; dy <= 1 && ok2x2; dy++)
+                    for (int dx = 0; dx <= 1 && ok2x2; dx++)
+                    {
+                        int cx = bx + dx, cy = by + dy;
+                        if (!geom.IsInsideWithMargin(cx, cy, 5) || occupied[cx, cy] || blocked[cx, cy] || roadMask[cx, cy] || isBorder[cx, cy])
+                            ok2x2 = false;
+                        else if (geom.GetTile(layer, cx, cy).Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver)
+                            ok2x2 = false;
+                    }
+                    if (!ok2x2) continue;
                     bossPos = (bx, by);
                     break;
                 }
@@ -770,8 +1046,7 @@ public sealed partial class H4MapGenerator
             if (bossPos is { } bp)
             {
                 string bossName = ru ? "Логово Повелителя Тьмы" : "Lair of the Dark Overlord";
-                ushort bossRelic = PickSafeArtifactId(4, 4);
-                // Ominous Boss Lair models (Obsidian tower, Dark Cave, or Desolate sanctum — never Shop!):
+                var bossRelic = PickSafeArtifactId(4, 4, bp.BX, bp.BY);
                 (string Def, ushort Id, string Sub)[] bossModels =
                 [
                     ("Seer's hut.Obsidian", 8,  "obsidian"),
@@ -779,6 +1054,25 @@ public sealed partial class H4MapGenerator
                     ("Seer's hut.Desolate", 1,  "desolation")
                 ];
                 var bossMod = bossModels[rng.Next(bossModels.Length)];
+                var bossStacks = new List<(ushort, ushort)>
+                {
+                    (6,  (ushort)Math.Clamp((int)Math.Round(2 * vcGuardScale), 1, 12)),
+                    (15, (ushort)Math.Clamp((int)Math.Round(3 * vcGuardScale), 1, 18)),
+                    (61, (ushort)Math.Clamp((int)Math.Round(8 * vcGuardScale), 2, 45))
+                };
+                var bossWinActs = new List<H4ScriptAction>
+                {
+                    new H4ActSetBool("BossSlain", true),
+                    new H4ActSetNumPlayer("BossSlayer")
+                };
+                if (bossRelic is ushort brId) bossWinActs.Add(new H4ActGiveArtifact(brId, Target: 1));
+                bossWinActs.Add(new H4ActGiveMaterial(Gold: bossRelic.HasValue ? 5000 : 10000, Target: 1));
+                bossWinActs.Add(new H4ActText(ru
+                    ? (bossRelic.HasValue ? "Повелитель Тьмы повержен! Вы забираете его реликвию и 5000 золота!"
+                                          : "Повелитель Тьмы повержен! Вы забираете его казну (10000 золота)!")
+                    : (bossRelic.HasValue ? "The Dark Overlord is slain! You claim his Relic and 5,000 Gold!"
+                                          : "The Dark Overlord is slain! You claim his treasury (10,000 Gold)!")));
+
                 map.Objects.Add(new H4SeersHutObject
                 {
                     X = bp.BX, Y = bp.BY, Z = 0,
@@ -792,16 +1086,10 @@ public sealed partial class H4MapGenerator
                             new H4CondVar("BossSlain"),
                             new H4ActText(ru ? "Логово пусто — Повелитель Тьмы уже повержен!" : "The lair lies silent — the Dark Overlord has already been slain!"),
                             new H4ActAsk(
-                                ru ? $"{bossName}: вы готовы бросить вызов Легиону Босса (2 Чёрных дракона, 3 Дьявола, 8 Вампиров)?"
-                                   : $"{bossName}: are you ready to challenge the Boss Legion (2 Black Dragons, 3 Devils, 8 Vampires)?",
-                                YesAction: new H4ActCombat([(6, 2), (15, 3), (61, 8)],
-                                    WinAction: new H4ActSeq([
-                                        new H4ActSetBool("BossSlain", true),
-                                        new H4ActGiveArtifact(bossRelic, Target: 1),
-                                        new H4ActGiveMaterial(Gold: 5000, Target: 1),
-                                        new H4ActText(ru ? "Повелитель Тьмы повержен! Вы забираете его реликвию и 5000 золота!"
-                                                         : "The Dark Overlord is slain! You claim his Relic and 5,000 Gold!")
-                                    ]),
+                                ru ? $"{bossName}: вы готовы бросить вызов Легиону Босса?"
+                                   : $"{bossName}: are you ready to challenge the Boss Legion?",
+                                YesAction: new H4ActCombat(bossStacks,
+                                    WinAction: new H4ActSeq(bossWinActs),
                                     LossAction: new H4ActNoOp()),
                                 NoAction: H4ScriptAction.EmptySeq))
                     ]),
@@ -819,28 +1107,26 @@ public sealed partial class H4MapGenerator
                     RepeatInterval = 0,
                     PlayerMask = 0x3F,
                     HumanAiFlags = 0x01,
-                    Script = new H4ActIf(
-                        Condition: vcTriggerCond,
-                        ThenAction: new H4ActSeq([
-                            new H4ActSetVcText(ru
-                                ? $"Вы можете победить, сокрушив Повелителя Тьмы в центре карты ({bossName})!"
-                                : $"You can win by defeating the Dark Overlord in the map center ({bossName})!"),
-                            new H4ActText(ru
-                                ? $"Тёмное знамение! В самом сердце карты пробудился Повелитель Тьмы ({bossName}). Тот, кто первым одолеет его легион, немедленно одержит победу!"
-                                : $"A dark omen! The Dark Overlord has awakened in the heart of the realm ({bossName}). Whoever slays his legion first claims instant victory!"),
-                            new H4ActSetBool("BossWin", true)
-                        ]),
-                        ElseAction: H4ScriptAction.EmptySeq)
+                    Script = new H4ActSeq([
+                        new H4ActSetVcText(ru
+                            ? $"Вы можете победить, сокрушив Повелителя Тьмы в центре карты ({bossName})!"
+                            : $"You can win by defeating the Dark Overlord in the map center ({bossName})!"),
+                        new H4ActText(ru
+                            ? $"Тёмное знамение! В самом сердце карты пробудился Повелитель Тьмы ({bossName}). Тот, кто первым одолеет его легион, немедленно одержит победу!"
+                            : $"A dark omen! The Dark Overlord has awakened in the heart of the realm ({bossName}). Whoever slays his legion first claims instant victory!"),
+                        new H4ActSetBool("BossWin", true)
+                    ])
                 });
 
+                // Awards victory ONLY to the EXACT player who slew the Dark Overlord (BossSlayer), even if slain before vcDay!
                 map.ContinuousEvents.Add(new H4MapContinuousEvent
                 {
                     Name = "WinCheck",
                     Script = new H4ActSeq([
                         new H4ActIf(
                             Condition: new H4CondAnd(
-                                new H4CondVar("BossSlain"),
-                                new H4CondVar("BossWin")),
+                                new H4CondAnd(new H4CondVar("BossSlain"), new H4CondVar("BossWin")),
+                                new H4CondPlayerEqVar("BossSlayer")),
                             ThenAction: new H4ActSeq([
                                 new H4ActText(ru
                                     ? "Повелитель Тьмы сокрушён! Слава победителю — Победа ваша!"
@@ -868,23 +1154,26 @@ public sealed partial class H4MapGenerator
                 RepeatInterval = 0,
                 PlayerMask = 0x3F,
                 HumanAiFlags = 0x01,
-                Script = new H4ActIf(
-                    Condition: vcTriggerCond,
-                    ThenAction: new H4ActSeq([
-                        new H4ActSetVcText(ru
-                            ? $"Вы можете победить, захватив и удержав {citadelName} в течение 7 дней!"
-                            : $"You can win by capturing and holding {citadelName} for 7 days!"),
-                        new H4ActText(ru
-                            ? $"Королевский указ! В центре этих земель стоит легендарная {citadelName}. Тот, кто захватит и удержит её в течение 7 дней, будет провозглашён победителем!"
-                            : $"Royal Proclamation! The legendary {citadelName} stands at the heart of these lands. Whoever captures and holds it for 7 full days claims victory!"),
-                        new H4ActSetBool("CitadelWin", true)
-                    ]),
-                    ElseAction: H4ScriptAction.EmptySeq)
+                Script = new H4ActSeq([
+                    new H4ActSetVcText(ru
+                        ? $"Вы можете победить, захватив и удержав {citadelName} в течение 7 дней!"
+                        : $"You can win by capturing and holding {citadelName} for 7 days!"),
+                    new H4ActText(ru
+                        ? $"Королевский указ! В центре этих земель стоит легендарная {citadelName}. Тот, кто захватит и удержит её в течение 7 дней, будет провозглашён победителем!"
+                        : $"Royal Proclamation! The legendary {citadelName} stands at the heart of these lands. Whoever captures and holds it for 7 full days claims victory!"),
+                    new H4ActSetBool("CitadelWin", true)
+                ])
             });
 
-            // Daily King-of-the-Hill check for ALL players (Human & AI):
-            // - On capture (new owner): records holder + capture day and arms the global capture alert.
-            // - After 7 full days held by the same owner: declares victory!
+            // Reset ALL per-player alert flags when Citadel ownership changes so EVERY human player receives the 7-day alert!
+            var resetAlerts = new List<H4ScriptAction>
+            {
+                new H4ActSetBool("CitHeld", true),
+                new H4ActSetNumPlayer("CitHolder"),
+                new H4ActSetNumDay("CitCapDay")
+            };
+            for (int p = 0; p < 6; p++) resetAlerts.Add(new H4ActSetBool($"CitAlerted_{p}", false));
+
             map.TimedEvents.Add(new H4MapTimedEvent
             {
                 Name = "CitadelHoldTracker",
@@ -910,54 +1199,56 @@ public sealed partial class H4MapGenerator
                                 new H4ActWin(Target: 1)
                             ]),
                             ElseAction: H4ScriptAction.EmptySeq),
-                        ElseAction: new H4ActSeq([
-                            new H4ActSetBool("CitHeld", true),
-                            new H4ActSetNumPlayer("CitHolder"),
-                            new H4ActSetNumDay("CitCapDay"),
-                            new H4ActSetBool("CitAlerted", false)
-                        ])),
-                    ElseAction: H4ScriptAction.EmptySeq)
+                        ElseAction: new H4ActSeq(resetAlerts)),
+                    // If the previous CitHolder lost the Citadel, immediately clear CitHeld so a 1-day recapture resets the 7-day clock!
+                    ElseAction: new H4ActIf(
+                        Condition: new H4CondAnd(new H4CondVar("CitHeld"), new H4CondPlayerEqVar("CitHolder")),
+                        ThenAction: new H4ActSetBool("CitHeld", false),
+                        ElseAction: H4ScriptAction.EmptySeq))
             });
 
-            // Daily Human-player alert: notifies humans immediately when ANY rival (AI or human) captures the Citadel
-            // and gives them a 7-day countdown warning to recapture it!
-            map.TimedEvents.Add(new H4MapTimedEvent
+            // Per-player Human Capture Alert (each player slot gets its own CitAlerted_P flag so rivals NEVER miss the warning!)
+            for (int p = 0; p < Math.Min(6, tpl.PlayerCount); p++)
             {
-                Name = "CitadelCaptureAlert",
-                Message = "",
-                FirstDay = 1,
-                RepeatInterval = 1,
-                PlayerMask = 0x3F,
-                HumanAiFlags = 0x01, // Human players only
-                Script = new H4ActIf(
-                    Condition: new H4CondAnd(new H4CondVar("CitadelWin"), new H4CondVar("CitHeld")),
-                    ThenAction: new H4ActIf(
-                        Condition: new H4CondVar("CitAlerted"),
-                        ThenAction: H4ScriptAction.EmptySeq,
-                        ElseAction: new H4ActSeq([
-                            new H4ActSetBool("CitAlerted", true),
-                            new H4ActIf(
-                                Condition: new H4CondOwnsTown(citadelName, Target: 1),
-                                ThenAction: new H4ActText(ru
-                                    ? $"Вы захватили {citadelName}! Удерживайте её 7 дней, чтобы одержать победу."
-                                    : $"You have captured {citadelName}! Hold it for 7 full days to claim victory."),
-                                ElseAction: new H4ActText(ru
-                                    ? $"Тревога! Один из правителей захватил {citadelName}! У вас есть ровно 7 дней, чтобы отбить её — иначе соперник победит!"
-                                    : $"Warning! A rival ruler has captured {citadelName}! You have 7 days to recapture it before they claim victory!"))
-                        ])),
-                    ElseAction: H4ScriptAction.EmptySeq)
-            });
+                string pAlertVar = $"CitAlerted_{p}";
+                map.TimedEvents.Add(new H4MapTimedEvent
+                {
+                    Name = $"CitadelCaptureAlert_P{p + 1}",
+                    Message = "",
+                    FirstDay = 1,
+                    RepeatInterval = 1,
+                    PlayerMask = (byte)(1 << p),
+                    HumanAiFlags = 0x01,
+                    Script = new H4ActIf(
+                        Condition: new H4CondAnd(new H4CondVar("CitadelWin"), new H4CondVar("CitHeld")),
+                        ThenAction: new H4ActIf(
+                            Condition: new H4CondVar(pAlertVar),
+                            ThenAction: H4ScriptAction.EmptySeq,
+                            ElseAction: new H4ActSeq([
+                                new H4ActSetBool(pAlertVar, true),
+                                new H4ActIf(
+                                    Condition: new H4CondOwnsTown(citadelName, Target: 1),
+                                    ThenAction: new H4ActText(ru
+                                        ? $"Вы захватили {citadelName}! Удерживайте её 7 дней, чтобы одержать победу."
+                                        : $"You have captured {citadelName}! Hold it for 7 full days to claim victory."),
+                                    ElseAction: new H4ActText(ru
+                                        ? $"Тревога! Один из правителей захватил {citadelName}! У вас есть ровно 7 дней, чтобы отбить её — иначе соперник победит!"
+                                        : $"Warning! A rival ruler has captured {citadelName}! You have 7 days to recapture it before they claim victory!"))
+                            ])),
+                        ElseAction: H4ScriptAction.EmptySeq)
+                });
+            }
             return;
         }
 
-        // Otherwise: Unearth the Ancient Grail!
+        // Otherwise: Unearth the Ancient Grail! (Strictly reachable Obelisks & Buried Grail + no pre-vcDay softlock!)
         int existingGoldObelisks = map.Objects.OfType<H4AlignedObject>().Count(o => o.TypeName == "obelisk" && o.SubTypeName == "gold");
-        int obelisksToAdd = Math.Max(0, 3 - existingGoldObelisks);
-        for (int tries = 0; tries < 160 && obelisksToAdd > 0; tries++)
+        int obelisksToAdd = IsLandmarkEnabled(opts.EnabledBuildings, "Obelisks") ? Math.Max(0, 3 - existingGoldObelisks) : 0;
+        for (int tries = 0; tries < 200 && obelisksToAdd > 0; tries++)
         {
             int ox = rng.Next(12, size - 12);
             int oy = rng.Next(12, size - 12);
-            if (!geom.IsInsideWithMargin(ox, oy, 8) || occupied[ox, oy] || blocked[ox, oy] || roadMask[ox, oy] || isBorder[ox, oy]) continue;
+            if (!geom.IsInsideWithMargin(ox, oy, 8) || occupied[ox, oy] || blocked[ox, oy] || roadMask[ox, oy] || isBorder[ox, oy] || !IsReach(ox, oy)) continue;
             var ot = geom.GetTile(layer, ox, oy).Terrain;
             if (ot is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
             map.Objects.Add(H4ObjectCatalog.CreateObelisk(ox, oy, black: false));
@@ -967,11 +1258,11 @@ public sealed partial class H4MapGenerator
         }
 
         bool buriedGrail = false;
-        for (int tries = 0; tries < 160 && !buriedGrail; tries++)
+        for (int tries = 0; tries < 220 && !buriedGrail; tries++)
         {
             int gx = rng.Next(14, size - 14);
             int gy = rng.Next(14, size - 14);
-            if (!geom.IsInsideWithMargin(gx, gy, 8) || occupied[gx, gy] || blocked[gx, gy] || roadMask[gx, gy] || isBorder[gx, gy]) continue;
+            if (!geom.IsInsideWithMargin(gx, gy, 8) || occupied[gx, gy] || blocked[gx, gy] || roadMask[gx, gy] || isBorder[gx, gy] || !IsReach(gx, gy)) continue;
             var gt = geom.GetTile(layer, gx, gy).Terrain;
             if (gt is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
             if (townCenters.Any(tc => (tc.X - gx) * (tc.X - gx) + (tc.Y - gy) * (tc.Y - gy) < 169)) continue;
@@ -989,34 +1280,34 @@ public sealed partial class H4MapGenerator
                 RepeatInterval = 0,
                 PlayerMask = 0x3F,
                 HumanAiFlags = 0x01,
-                Script = new H4ActIf(
-                    Condition: vcTriggerCond,
-                    ThenAction: new H4ActSeq([
-                        new H4ActSetVcText(ru
-                            ? "Вы можете победить, выкопав Грааль (по золотым обелискам) и доставив его в любой свой город!"
-                            : "You can win by digging up the Grail (via Gold Obelisks) and bringing it into any town!"),
-                        new H4ActText(ru
-                            ? "Ходят слухи, что в этих землях сокрыт древний Грааль! Отыщите его с помощью золотых обелисков, выкопайте и доставьте в любой город для установки — и победа ваша."
-                            : "Rumors say the ancient Grail is buried in these lands! Visit the Gold Obelisks, dig it up, and bring it into any town to install it for victory."),
-                        new H4ActSetBool("GrailWin", true)
-                    ]),
-                    ElseAction: H4ScriptAction.EmptySeq)
+                Script = new H4ActSeq([
+                    new H4ActSetVcText(ru
+                        ? "Вы можете победить, выкопав Грааль (по золотым обелискам) и доставив его в любой свой город!"
+                        : "You can win by digging up the Grail (via Gold Obelisks) and bringing it into any town!"),
+                    new H4ActText(ru
+                        ? "Ходят слухи, что в этих землях сокрыт древний Грааль! Отыщите его с помощью золотых обелисков, выкопайте и доставьте в любой город для установки — и победа ваша."
+                        : "Rumors say the ancient Grail is buried in these lands! Visit the Gold Obelisks, dig it up, and bring it into any town to install it for victory."),
+                    new H4ActSetBool("GrailWin", true)
+                ])
             });
 
-            // Attach Grail-installation EnteredEvent to EVERY town on the map (surface & underground)!
-            // Digging up the Grail is not enough — the hero must safely deliver it into a town to install it and win!
+            // Handles BOTH installing the Grail after vcDay (instant win) AND before vcDay (records GrailBuilt + GrailBuilder so vcDay awards victory instead of softlocking!)
             var grailInstallScript = new H4ActSeq([
                 new H4ActIf(
-                    Condition: new H4CondAnd(
-                        new H4CondHasArtifact(231, Target: 0, Count: 1),
-                        new H4CondVar("GrailWin")),
-                    ThenAction: new H4ActSeq([
-                        new H4ActRemArtifact(231, Target: 1),
-                        new H4ActText(ru
-                            ? "Вы доставили древний Грааль в город и установили его! Вся земля преклоняется перед вами — Победа!"
-                            : "You have delivered the ancient Grail and installed it in the town! Victory is yours!"),
-                        new H4ActWin(Target: 1)
-                    ]),
+                    Condition: new H4CondHasArtifact(231, Target: 0, Count: 1),
+                    ThenAction: new H4ActIf(
+                        Condition: new H4CondVar("GrailWin"),
+                        ThenAction: new H4ActSeq([
+                            new H4ActRemArtifact(231, Target: 1),
+                            new H4ActText(ru
+                                ? "Вы доставили древний Грааль в город и установили его! Вся земля преклоняется перед вами — Победа!"
+                                : "You have delivered the ancient Grail and installed it in the town! Victory is yours!"),
+                            new H4ActWin(Target: 1)
+                        ]),
+                        ElseAction: new H4ActSeq([
+                            new H4ActSetBool("GrailBuilt", true),
+                            new H4ActSetNumPlayer("GrailBuilder")
+                        ])),
                     ElseAction: H4ScriptAction.EmptySeq)
             ]);
             foreach (var obj in map.Objects)
@@ -1024,6 +1315,23 @@ public sealed partial class H4MapGenerator
                 if (obj is H4TownObject t) t.EnteredEvent = grailInstallScript;
                 else if (obj is H4RandomTownObject rt) rt.EnteredEvent = grailInstallScript;
             }
+            map.ContinuousEvents.Add(new H4MapContinuousEvent
+            {
+                Name = "GrailEarlyBuildWinCheck",
+                Script = new H4ActSeq([
+                    new H4ActIf(
+                        Condition: new H4CondAnd(
+                            new H4CondAnd(new H4CondVar("GrailBuilt"), new H4CondVar("GrailWin")),
+                            new H4CondPlayerEqVar("GrailBuilder")),
+                        ThenAction: new H4ActSeq([
+                            new H4ActText(ru
+                                ? "Вы уже возвели древний Грааль в своём городе! Вся земля преклоняется перед вами — Победа!"
+                                : "You have already installed the ancient Grail in your town! Victory is yours!"),
+                            new H4ActWin(Target: 1)
+                        ]),
+                        ElseAction: H4ScriptAction.EmptySeq)
+                ])
+            });
         }
     }
 
@@ -1039,7 +1347,8 @@ public sealed partial class H4MapGenerator
         H4Map map, H4TerrainLayer layer, H4GridGeometry geom,
         bool[,] occupied, bool[,] blocked, bool[,] roadMask, bool[,] isBorder,
         List<(int X, int Y)> townCenters, List<PlacedMicroBiomeInfo> placedMicroBiomes,
-        List<(int X, int Y)> triggerSpots, ref int eventSeq, bool ru, Random rng)
+        List<(int X, int Y)> triggerSpots, ref int eventSeq, bool ru, Random rng,
+        bool[,]? reachableMask = null, bool allowBorderPassShortcut = true)
     {
         int size = geom.Size;
         var blastableCells = new HashSet<(int X, int Y)>();
@@ -1051,6 +1360,7 @@ public sealed partial class H4MapGenerator
         }
         if (blastableCells.Count == 0) return;
 
+        bool IsReach(int x, int y) => reachableMask == null || (geom.IsInside(x, y) && reachableMask[x, y]);
         bool IsDryWalkable(int x, int y)
         {
             if (!geom.IsInsideWithMargin(x, y, 5) || blocked[x, y]) return false;
@@ -1141,17 +1451,22 @@ public sealed partial class H4MapGenerator
                             }
                             else if (outsideTile == null)
                             {
+                                // EVERY wall tile along the breach MUST be blastable (never water, building, column, geyser, or cactus!)
                                 if (blocked[rx, ry])
                                 {
+                                    if (!blastableCells.Contains((rx, ry))) { wallLine.Clear(); break; }
                                     wallLine.Add((rx, ry));
-                                    if (wallLine.Count > 5) break;
+                                    if (wallLine.Count > 5) { wallLine.Clear(); break; }
                                 }
-                                else if (IsDryWalkable(rx, ry) && !roadMask[rx, ry])
+                                else if (IsDryWalkable(rx, ry) && !roadMask[rx, ry] && !occupied[rx, ry] && IsReach(rx, ry))
                                 {
+                                    // Ensure outP is genuinely OUTSIDE the outer wall (never inside a ForestMaze inner ring!)
+                                    int outDist2 = (rx - mb.X) * (rx - mb.X) + (ry - mb.Y) * (ry - mb.Y);
+                                    if (outDist2 < mb.R * mb.R) { wallLine.Clear(); continue; }
                                     outsideTile = (rx, ry);
                                     break;
                                 }
-                                else break;
+                                else { wallLine.Clear(); break; }
                             }
                         }
 
@@ -1232,13 +1547,14 @@ public sealed partial class H4MapGenerator
             }
         }
 
-        // === (B) REAL BLOCKED-PASS / OBSTACLE BARRIER SHORTCUT (~50% chance ONLY if BFS finds a true >=21-step barrier!) ===
-        if (eventsPlaced < 2 && rng.NextDouble() < 0.50)
+        // === (B) REAL BLOCKED-PASS / OBSTACLE BARRIER SHORTCUT (skipped on Portal Arena & PvP Balance; never breaches Keymaster vaults!) ===
+        if (allowBorderPassShortcut && eventsPlaced < 2 && rng.NextDouble() < 0.50)
         {
             var probePool = blastableCells
                 .Where(p => geom.IsInsideWithMargin(p.X, p.Y, 9)
                          && !usedBombs.Contains(p)
-                         && !townCenters.Any(tc => (tc.X - p.X) * (tc.X - p.X) + (tc.Y - p.Y) * (tc.Y - p.Y) < 196))
+                         && !townCenters.Any(tc => (tc.X - p.X) * (tc.X - p.X) + (tc.Y - p.Y) * (tc.Y - p.Y) < 196)
+                         && !placedMicroBiomes.Any(mb => mb.HasGate && (mb.X - p.X) * (mb.X - p.X) + (mb.Y - p.Y) * (mb.Y - p.Y) <= (mb.R + 4) * (mb.R + 4)))
                 .OrderByDescending(p => isBorder[p.X, p.Y] ? 1 : 0)
                 .ThenBy(_ => rng.Next())
                 .Take(220)
@@ -1250,22 +1566,21 @@ public sealed partial class H4MapGenerator
                 bool foundPass = false;
                 foreach (var (dx, dy) in axes)
                 {
-                    var (px, py) = (-dy, dx);
-                    // Walk backwards to find dry walkable side A
+                    // Walk backwards to find dry walkable, reachable, unoccupied side A — EVERY blocked tile in between MUST be blastable!
                     (int X, int Y)? sideA = null;
                     for (int s = 1; s <= 5; s++)
                     {
                         int ax = anchor.X - dx * s, ay = anchor.Y - dy * s;
-                        if (IsDryWalkable(ax, ay)) { sideA = (ax, ay); break; }
-                        if (!geom.IsInside(ax, ay) || !blocked[ax, ay]) break;
+                        if (IsDryWalkable(ax, ay) && !occupied[ax, ay] && IsReach(ax, ay)) { sideA = (ax, ay); break; }
+                        if (!geom.IsInside(ax, ay) || !blocked[ax, ay] || !blastableCells.Contains((ax, ay))) break;
                     }
-                    // Walk forwards to find dry walkable side B
+                    // Walk forwards to find dry walkable, reachable side B — EVERY blocked tile in between MUST be blastable!
                     (int X, int Y)? sideB = null;
                     for (int s = 1; s <= 5; s++)
                     {
                         int bx = anchor.X + dx * s, by = anchor.Y + dy * s;
-                        if (IsDryWalkable(bx, by)) { sideB = (bx, by); break; }
-                        if (!geom.IsInside(bx, by) || !blocked[bx, by]) break;
+                        if (IsDryWalkable(bx, by) && IsReach(bx, by)) { sideB = (bx, by); break; }
+                        if (!geom.IsInside(bx, by) || !blocked[bx, by] || !blastableCells.Contains((bx, by))) break;
                     }
                     if (sideA is not { } a || sideB is not { } b) continue;
 
