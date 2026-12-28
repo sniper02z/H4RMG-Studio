@@ -22,6 +22,7 @@ public sealed partial class H4MapGenerator
         var ugBlocked = new bool[size, size];
         var ugOccupied = new bool[size, size];
         var ugRoadMask = new bool[size, size];
+        var ugIsWater = new bool[size, size];
 
         // 1. Place paired Subterranean Gates (Down on Z=0, Up on Z=1 at EXACT same X,Y) in EVERY PlayerStart zone!
         //    Uses a 3-tier fallback (random free spot -> spiral non-blocked -> spiral any dry land near town)
@@ -163,6 +164,7 @@ public sealed partial class H4MapGenerator
                 if (dx * dx + dy * dy > halfW * halfW + 1) continue;
                 int nx = px + dx, ny = py + dy;
                 if (!geom.IsInsideWithMargin(nx, ny, 6)) continue;
+                if (ugIsWater[nx, ny]) continue;
                 ugWalkable[nx, ny] = true;
                 ugBlocked[nx, ny] = false;
                 ugOccupied[nx, ny] = false;
@@ -384,7 +386,6 @@ public sealed partial class H4MapGenerator
         }
 
         // Carve 1..2 scenic Organic Underground Lakes in off-center caverns (strictly clear of Central Vault Town & Up-Gates!)
-        var ugIsWater = new bool[size, size];
         int ugLakeCount = hasCentralVault && size >= 100 ? (size >= 152 ? 2 : 1) : 0;
         for (int li = 0; li < ugLakeCount; li++)
         {
@@ -469,30 +470,36 @@ public sealed partial class H4MapGenerator
                 ugBfs.Enqueue((sx, sy));
             }
         }
-        // Seed ONLY from actual Subterranean Gates so disconnected Central Vaults are never falsely marked reachable!
+        // Seed ONLY from actual Subterranean Gates and run BFS FIRST so we accurately detect disconnected Central Vaults!
+        void RunUgBfs()
+        {
+            while (ugBfs.Count > 0)
+            {
+                var (bx, by) = ugBfs.Dequeue();
+                foreach (var (dx, dy) in H4GridGeometry.Dirs8)
+                {
+                    int nx = bx + dx, ny = by + dy;
+                    if (geom.IsInside(nx, ny) && ugWalkable[nx, ny] && !ugIsWater[nx, ny] && !mainReachable[nx, ny])
+                    {
+                        mainReachable[nx, ny] = true;
+                        ugBfs.Enqueue((nx, ny));
+                    }
+                }
+            }
+        }
         foreach (var (gx, gy, _) in gateAnchors) SeedMain(gx, gy);
+        RunUgBfs();
         if (hasCentralVault && !mainReachable[vcx, vcy] && gateAnchors.Count > 0)
         {
             CarveWindingTunnel(gateAnchors[0].X, gateAnchors[0].Y, vcx, vcy, halfWidth: 2, recordMid: false);
+            SeedMain(gateAnchors[0].X, gateAnchors[0].Y);
             SeedMain(vcx, vcy);
-        }
-        while (ugBfs.Count > 0)
-        {
-            var (bx, by) = ugBfs.Dequeue();
-            foreach (var (dx, dy) in H4GridGeometry.Dirs8)
-            {
-                int nx = bx + dx, ny = by + dy;
-                if (geom.IsInside(nx, ny) && ugWalkable[nx, ny] && !ugIsWater[nx, ny] && !mainReachable[nx, ny])
-                {
-                    mainReachable[nx, ny] = true;
-                    ugBfs.Enqueue((nx, ny));
-                }
-            }
+            RunUgBfs();
         }
 
         // Only keep disconnected caverns as Secret Portal Vaults when portals are enabled AND free Gateway channels (<= 6) exist!
         int maxSecretVaults = enablePortals ? Math.Clamp(7 - Math.Max(1, minUnusedGatewayChannel), 0, 2) : 0;
-        var secretVaults = new List<(int CX, int CY, List<(int X, int Y)> Cells, (int X, int Y) SurfPortal, int Channel)>();
+        var secretVaults = new List<(int CX, int CY, List<(int X, int Y)> Cells, (int X, int Y) SurfPortal, (int X, int Y)? SurfGuard, int Channel)>();
         var compSeen = new bool[size, size];
         foreach (var (sx, sy) in geom.EnumerateAllCells())
         {
@@ -531,11 +538,15 @@ public sealed partial class H4MapGenerator
                 if (center != default && TryFindZoneCellSpot(geom, surfaceZoneCells[surfZone.Id], surfOccupied, surfBlocked, surfRoadMask, surfBorder, szc.X, szc.Y, 10, 2, 2, pad: 1, rng, out var surfPortal))
                 {
                     int portalCh = Math.Max(1, minUnusedGatewayChannel) + secretVaults.Count;
-                    secretVaults.Add((center.X, center.Y, comp, surfPortal, portalCh));
                     MarkRect(surfBlocked, size, surfPortal.X, surfPortal.Y, surfPortal.X + 1, surfPortal.Y + 1);
+                    (int X, int Y)? surfGuardSpot = TryPickBuildingGuardSpot(geom, surfLayer, surfBlocked, surfOccupied, surfRoadMask, surfPortal.X, surfPortal.Y, 2, 2, surfPortal.X + 1, surfPortal.Y + 2, out var sgPicked)
+                        ? sgPicked
+                        : null;
                     MarkRect(surfOccupied, size, surfPortal.X - 1, surfPortal.Y - 1, surfPortal.X + 2, surfPortal.Y + 2);
+                    if (surfGuardSpot is { } sgp) surfOccupied[sgp.X, sgp.Y] = true;
                     MarkRect(ugBlocked, size, center.X, center.Y, center.X + 1, center.Y + 1);
                     MarkRect(ugOccupied, size, center.X - 1, center.Y - 1, center.X + 2, center.Y + 2);
+                    secretVaults.Add((center.X, center.Y, comp, surfPortal, surfGuardSpot, portalCh));
                     linkedVault = true;
                 }
             }
@@ -1057,14 +1068,12 @@ public sealed partial class H4MapGenerator
             int portalCh = vault.Channel;
             var surfPortal = vault.SurfPortal;
 
-            // Surface Portal (Z=0) + tough Guard (checking dry land & unoccupied!)
+            // Surface Portal (Z=0) + tough Guard (pre-reserved before MarkRect(surfOccupied) so its own halo never blocks it!)
             map.Objects.Add(new H4PortalObject { X = surfPortal.X, Y = surfPortal.Y, Z = 0, Kind = H4PortalKind.TwoWayGateway, Channel = portalCh });
-            int sgx = surfPortal.X + 1, sgy = surfPortal.Y + 2;
-            if (geom.IsInside(sgx, sgy) && !surfBlocked[sgx, sgy] && !surfOccupied[sgx, sgy] && !surfRoadMask[sgx, sgy]
-                && geom.GetTile(surfLayer, sgx, sgy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
+            if (vault.SurfGuard is { } sg)
             {
-                map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, sgx, sgy, (int)Math.Round(13000 * guardMult), H4Terrain.VolcanicHot, z: 0));
-                surfOccupied[sgx, sgy] = true;
+                map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, sg.X, sg.Y, (int)Math.Round(13000 * guardMult), H4Terrain.VolcanicHot, z: 0));
+                surfOccupied[sg.X, sg.Y] = true;
                 guardsPlaced++;
             }
 

@@ -213,7 +213,6 @@ public sealed class UpdateDialog : Form
             Dock = DockStyle.Fill,
             AutoSize = false,
             AutoEllipsis = true,
-            Height = 26,
             TextAlign = ContentAlignment.MiddleLeft,
             Font = new Font(Font.FontFamily, 10f, FontStyle.Bold),
             ForeColor = Color.FromArgb(245, 200, 95),
@@ -222,6 +221,7 @@ public sealed class UpdateDialog : Form
                 : $"Проверяю обновления на GitHub (текущая {MainForm.AppVersion})...",
             Margin = new Padding(0, 0, 0, 8)
         };
+        _lblStatus.Height = _lblStatus.Font.Height + 10;
         root.Controls.Add(_lblStatus, 0, 0);
 
         _txtNotes = new TextBox

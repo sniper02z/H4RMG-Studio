@@ -1640,17 +1640,17 @@ public static class H4ObjectCatalog
         static ushort CalcStackCount(double valueBudget, double powerValue, int lvl)
         {
             // Per-tier calibrated against HoMM 4 weekly growth & real combat power at 100% Guard Strength:
-            // Inner start (800..2200): ~7..16 T1; Outer start (2400..5400): ~16..28 T1 or ~5..9 T2;
-            // Neutral (6000..12000): ~10..18 T2 or ~3..7 T3; Treasure/Deep (14000..26000): ~7..12 T3 or ~2..4 T4.
+            // Inner start (1100..3800): ~10..26 T1; Outer start (3800..7000): ~22..38 T1 or ~8..15 T2;
+            // Neutral (7500..15500): ~13..24 T2 or ~5..9 T3; Treasure/Deep (18000..32000): ~9..14 T3 or ~3..6 T4.
             double tierDiv = lvl switch
             {
-                1 => 5.8,
-                2 => 4.4,
-                3 => 3.8,
-                _ => 3.6
+                1 => 4.6,
+                2 => 4.0,
+                3 => 3.6,
+                _ => 3.4
             };
             int c = (int)Math.Round(valueBudget / Math.Max(1.0, powerValue * tierDiv));
-            return (ushort)Math.Clamp(c, 1, lvl == 4 ? 5 : lvl == 3 ? 12 : lvl == 2 ? 22 : 38);
+            return (ushort)Math.Clamp(c, 1, lvl == 4 ? 6 : lvl == 3 ? 14 : lvl == 2 ? 26 : 48);
         }
 
         // 42% of neutral armies (and Garrisons!) are authentic multi-stack faction warbands

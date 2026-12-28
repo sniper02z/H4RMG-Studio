@@ -12,7 +12,7 @@ namespace H4RmgGui;
 /// </summary>
 public sealed class MainForm : Form
 {
-    public const string AppVersion = "v1.25.1";
+    public const string AppVersion = "v1.25.2";
     private readonly ComboBox _cmbLanguage;
     private readonly ComboBox _cmbProfile;
     private readonly TextBox _txtDataDir;
@@ -231,6 +231,11 @@ public sealed class MainForm : Form
             UpdateAlliancesButtonText();
             OnTemplateChanged();
         };
+        _cmbMapSize.SelectedIndexChanged += (_, _) =>
+        {
+            if (SelectedPlayerCount >= 5 && _cmbMapSize.SelectedIndex == 0)
+                _cmbMapSize.SelectedIndex = 1; // 5-6 players cannot fit 11+ zones on Small (76x76)
+        };
         _cmbGeography.SelectedIndexChanged += (_, _) => OnTemplateChanged();
 
         // Randomize startup sliders into a fun, approachable adventure range on every launch!
@@ -238,7 +243,7 @@ public sealed class MainForm : Form
             var r = Random.Shared;
             _tuning.TreasurePercent = r.Next(18, 45) * 5;  // 90..220%
             _tuning.ArtifactPercent = r.Next(18, 45) * 5;  // 90..220%
-            _tuning.GuardPercent    = r.Next(17, 23) * 5;  // 85..110% (never blindsides players with 180%!)
+            _tuning.GuardPercent    = r.Next(18, 24) * 5;  // 90..115% (balanced engaging warmup without unfair 180% spikes!)
             _tuning.ForestPercent   = r.Next(14, 34) * 5;  // 70..165%
             _tuning.MountainPercent = r.Next(14, 34) * 5;  // 70..165%
             _tuning.DecorPercent    = r.Next(16, 36) * 5;  // 80..175%
@@ -385,13 +390,13 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             AutoSize = false,
             AutoEllipsis = true,
-            Height = 28,
             Text = "Нажмите «Сгенерировать превью»",
             Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold),
             ForeColor = Color.FromArgb(245, 200, 95),
             TextAlign = ContentAlignment.MiddleLeft,
             Margin = new Padding(0, 2, 8, 2)
         };
+        _lblStats.Height = _lblStats.Font.Height + 10;
         topBar.Controls.Add(_lblStats, 0, 0);
 
         var btnZoomOut = CreateActionButton("−", () => _previewCanvas?.StepZoom(1f / 1.35f));
@@ -435,13 +440,13 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             AutoSize = false,
             AutoEllipsis = true,
-            Height = 22,
             Text = "Колёсико — зум, перетаскивание — панорама, двойной клик — сброс",
             Font = new Font(Font.FontFamily, 8.8f, FontStyle.Bold),
             ForeColor = Color.FromArgb(145, 215, 255),
             TextAlign = ContentAlignment.MiddleCenter,
             Margin = new Padding(0, 2, 0, 2)
         };
+        _lblHoverInfo.Height = _lblHoverInfo.Font.Height + 8;
         _i18nControls.Add((_lblHoverInfo,
             "Наведите на карту для деталей  •  Колёсико — зум, перетаскивание — панорама, 2× клик — 1:1",
             "Hover map for details  •  Mouse wheel = zoom, drag = pan, double-click = 1:1"));
@@ -452,13 +457,13 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             AutoSize = false,
             AutoEllipsis = true,
-            Height = 20,
             Text = "■ Towns   ★ Boss Heroes   ● Mines   ◆ Shipyards   ◆ Gates   ○---○ Portals   ◆ Banks   ◆ Blast",
             Font = new Font(Font.FontFamily, 8.3f),
             ForeColor = Color.FromArgb(175, 185, 200),
             TextAlign = ContentAlignment.MiddleCenter,
             Margin = new Padding(0, 2, 0, 2)
         };
+        _lblLegend.Height = _lblLegend.Font.Height + 8;
         _i18nControls.Add((_lblLegend,
             "■ Города   ★ Боссы   ● Шахты   ◆ Верфи   ◆ Подземелье   ○---○ Порталы   ◆ Банки   ◆ Взрывной ход",
             "■ Towns   ★ Boss Heroes   ● Mines   ◆ Shipyards   ◆ Gates   ○---○ Portals   ◆ Banks   ◆ Blast Point"));
@@ -854,6 +859,8 @@ public sealed class MainForm : Form
             2 => H4MapSize.Large,
             _ => H4MapSize.ExtraLarge
         };
+        if (clone.PlayerCount >= 5 && clone.MapSize == H4MapSize.Small)
+            clone.MapSize = H4MapSize.Medium;
         clone.Geography = (GeographyMode)_cmbGeography.SelectedIndex;
         clone.HasUnderground = _tuning.HasUnderground;
         clone.EnablePortals = _tuning.EnablePortals;

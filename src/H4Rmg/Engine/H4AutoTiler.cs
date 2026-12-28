@@ -299,7 +299,17 @@ public static class H4AutoTiler
         double EvalDelta(int vx, int vy, double curH)
         {
             int tx = Math.Clamp(vx, 0, size - 1), ty = Math.Clamp(vy, 0, size - 1);
-            if (!geom.IsInside(tx, ty) || isWater[tx, ty]) return 0.0;
+            if (!geom.IsInside(tx, ty)) return 0.0;
+
+            // Check ALL 4 tiles sharing vertex (vx, vy) so WaterRiver & lake shorelines stay completely flat!
+            for (int dy = 0; dy <= 1; dy++)
+            for (int dx = 0; dx <= 1; dx++)
+            {
+                int ix = vx - dx, iy = vy - dy;
+                if (!geom.IsInside(ix, iy)) continue;
+                if (isWater[ix, iy] || geom.GetTile(layer, ix, iy).Terrain == H4Terrain.WaterRiver)
+                    return 0.0;
+            }
 
             // Keep flat around full 6x6 towns (centered at fx+2.5, fy+2.5) & water
             double flatFactor = 1.0;
@@ -312,7 +322,6 @@ public static class H4AutoTiler
             if (flatFactor <= 0.01) return 0.0;
 
             var ter = geom.GetTile(layer, tx, ty).Terrain;
-            if (ter == H4Terrain.WaterRiver) return 0.0;
             if (ter is H4Terrain.SwampDeep or H4Terrain.SwampShallow)
             {
                 // Swamps are flat lowlands — gently pull any stray hills down toward flat marsh level (18)!

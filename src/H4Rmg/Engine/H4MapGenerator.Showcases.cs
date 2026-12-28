@@ -31,10 +31,10 @@ public sealed partial class H4MapGenerator
             foreach (var (x, y) in geom.EnumerateAllCells())
                 geom.GetTile(layer, x, y).Terrain = H4Terrain.Dirt;
 
-            int cellW = 30, cellH = 30;
+            int cellW = 28, cellH = 28;
             var diamondCells = new List<(int X0, int Y0)>();
-            for (int y0 = 16; y0 + cellH < size - 16; y0 += cellH + 2)
-            for (int x0 = 16; x0 + cellW < size - 16; x0 += cellW + 2)
+            for (int y0 = 18; y0 + cellH < size - 14; y0 += cellH + 2)
+            for (int x0 = 18; x0 + cellW < size - 14; x0 += cellW + 2)
             {
                 if (geom.IsInsideWithMargin(x0, y0, 4)
                     && geom.IsInsideWithMargin(x0 + cellW, y0, 4)

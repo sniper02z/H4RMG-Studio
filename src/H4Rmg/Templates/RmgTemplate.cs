@@ -827,9 +827,9 @@ public static class RmgTemplates
             }
             else if (siegeHasCenterDefender)
             {
-                // Attackers ring the outer highlands surrounding the valley!
+                // Attackers ring the outer highlands surrounding the valley (staying strictly dry on OneBigIsland!)
                 int attCount = Math.Max(1, n - 1);
-                double rad = 0.34;
+                double rad = geography == GeographyMode.OneBigIsland ? 0.24 : 0.34;
                 double ang = ((i - 1) * Math.PI * 2.0 / attCount) - Math.PI * 0.75;
                 ax = Math.Clamp(0.50 + Math.Cos(ang) * rad, 0.16, 0.84);
                 ay = Math.Clamp(0.50 + Math.Sin(ang) * rad, 0.16, 0.84);
@@ -919,7 +919,10 @@ public static class RmgTemplates
                         : geography == GeographyMode.OneBigIsland ? 0.22
                         : geography is GeographyMode.InlandSea or GeographyMode.HighlandLake ? 0.315
                         : isExpedition ? 0.24 : 0.26;
-                    double ang = ((e + 0.5) * Math.PI * 2.0 / extraCount) - Math.PI * 0.75;
+                    // On !hasCenterLand ring geographies, place extra zones at exact angular midpoints between PlayerStarts
+                    // (using / n instead of / extraCount prevents 5P RingWorld/InlandSea/HighlandLake 9-degree collisions!)
+                    double angularDiv = !hasCenterLand ? n : extraCount;
+                    double ang = ((e + 0.5) * Math.PI * 2.0 / angularDiv) - Math.PI * 0.75;
                     ex = Math.Clamp(0.50 + Math.Cos(ang) * rad, 0.16, 0.84);
                     ey = Math.Clamp(0.50 + Math.Sin(ang) * rad, 0.16, 0.84);
                 }
@@ -945,17 +948,20 @@ public static class RmgTemplates
                     tpl.Connections.Add(new ZoneConnection { FromZoneId = eid, ToZoneId = centerId.Value, GuardValue = 6500 });
                 else if (!isPortal && siegeHasCenterDefender)
                     tpl.Connections.Add(new ZoneConnection { FromZoneId = eid, ToZoneId = 1, GuardValue = 8500 });
-                else if (!isPortal && !hasCenterLand)
+                else if (!hasCenterLand)
                 {
                     // Connect each ring/frontier zone to its nearest PlayerStart zone(s) on the same landmass!
+                    // (In Portal Arena on !hasCenterLand, connect to 1 nearest same-landmass start via a guarded frontier pass
+                    //  so Ring Treasure/Frontier zones are NEVER walled off while player-to-player travel remains portal-based!)
+                    int linkCount = isPortal ? 1 : 2;
                     var nearestStarts = tpl.Zones
                         .Where(z => z.Type == ZoneType.PlayerStart
                             && (geography != GeographyMode.TwoContinents || (z.AnchorX < 0.5) == (ex < 0.5)))
                         .OrderBy(z => (z.AnchorX - ex) * (z.AnchorX - ex) + (z.AnchorY - ey) * (z.AnchorY - ey))
-                        .Take(2)
+                        .Take(linkCount)
                         .ToList();
                     foreach (var ns in nearestStarts)
-                        tpl.Connections.Add(new ZoneConnection { FromZoneId = ns.Id, ToZoneId = eid, GuardValue = makeTreasure ? 7000 : 4500 });
+                        tpl.Connections.Add(new ZoneConnection { FromZoneId = ns.Id, ToZoneId = eid, GuardValue = makeTreasure ? 7000 : 4500, HasRoad = !isPortal });
                 }
             }
         }
@@ -989,6 +995,7 @@ public static class RmgTemplates
                 {
                     if (!siegeHasCenterDefender)
                     {
+                        if (n == 2 && i > 1) break; // avoid duplicate 1->2 & 2->1 land connection on 2P !hasCenterLand!
                         int nextP = (i % n) + 1;
                         tpl.Connections.Add(new ZoneConnection { FromZoneId = i, ToZoneId = nextP, GuardValue = 4500 });
                     }

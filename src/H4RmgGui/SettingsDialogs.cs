@@ -804,7 +804,7 @@ public sealed class AlliancesState
         var distinctTeams = new HashSet<int>();
         for (int i = 0; i < n; i++)
         {
-            if (TeamIds[i] < 1 || TeamIds[i] > 6) TeamIds[i] = i + 1;
+            if (TeamIds[i] < 1 || TeamIds[i] > n) TeamIds[i] = i + 1;
             distinctTeams.Add(TeamIds[i]);
             if (CanBeHuman[i]) anyHuman = true;
         }

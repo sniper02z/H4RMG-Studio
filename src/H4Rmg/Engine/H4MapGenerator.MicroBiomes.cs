@@ -170,7 +170,6 @@ public sealed partial class H4MapGenerator
                 var guardArmy = H4ObjectCatalog.CreateGuard(_db, rng, cx, cy, gVal, spec.GroundBrush);
                 gateGarrison = new H4GarrisonObject { Owner = H4PlayerColor.Neutral, IsEvil = isEvilWall };
                 foreach (var st in guardArmy.Stacks) gateGarrison.Stacks.Add(st);
-                guardsPlaced++;
             }
 
             H4ObjectCatalog.BuildStoneFortressWalls(
@@ -178,7 +177,10 @@ public sealed partial class H4MapGenerator
                 cx - halfW, cy - halfH, cx + halfW, cy + halfH,
                 isEvilWall, entryAngleSector, gateGarrison);
             if (gateGarrison != null && map.Objects.Contains(gateGarrison))
+            {
                 placedFortressGarrison = true;
+                guardsPlaced++;
+            }
 
             int fortGx = entryAngleSector switch { 1 => cx + halfW, 3 => cx - halfW, _ => cx };
             int fortGy = entryAngleSector switch { 0 => cy + halfH, 2 => cy - halfH, _ => cy };
@@ -579,12 +581,45 @@ public sealed partial class H4MapGenerator
                 gy = cy + (entryAngleSector == 0 ? r - 1 : entryAngleSector == 2 ? -(r - 1) : 1);
             }
 
-            if (geom.IsInside(gx, gy) && !blocked[gx, gy] && !roadMask[gx, gy]
-                && (!borderGateColor.HasValue || !occupied[gx, gy])
-                && geom.GetTile(layer, gx, gy).Terrain is not (H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep))
+            bool IsDryValidGuardCell(int x, int y, bool requireUnoccupied)
             {
-                map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, gx, gy, gVal, spec.GroundBrush, spec.Category));
-                occupied[gx, gy] = true;
+                if (!geom.IsInside(x, y) || blocked[x, y] || roadMask[x, y]) return false;
+                if (requireUnoccupied && occupied[x, y]) return false;
+                if (geom.GetTile(layer, x, y).Terrain is H4Terrain.WaterRiver or H4Terrain.WaterShallow or H4Terrain.WaterDeep) return false;
+                if (!requireUnoccupied && map.Objects.Any(o => o.Z == 0 && o.X == x && o.Y == y && !(o is H4AlignedObject ao && ao.TypeName == "decorative")))
+                    return false;
+                return true;
+            }
+
+            (int X, int Y)? finalGuardSpot = null;
+            if (IsDryValidGuardCell(gx, gy, requireUnoccupied: borderGateColor.HasValue))
+            {
+                finalGuardSpot = (gx, gy);
+            }
+            else if (borderGateColor.HasValue && !isOpenScenic && exactEntrySpot is { } es2)
+            {
+                // For compact/oval Border-Gated mini-biomes, try adjacent interior cells before falling back to ignoring building halos!
+                int inDx = entryAngleSector == 1 ? -1 : entryAngleSector == 3 ? 1 : 0;
+                int inDy = entryAngleSector == 0 ? -1 : entryAngleSector == 2 ? 1 : 0;
+                int perpDx = -inDy, perpDy = inDx;
+                (int X, int Y)[] fallbacks =
+                [
+                    (es2.X + inDx + perpDx, es2.Y + inDy + perpDy),
+                    (es2.X + inDx - perpDx, es2.Y + inDy - perpDy),
+                    (es2.X + inDx * 2, es2.Y + inDy * 2),
+                    (gx, gy)
+                ];
+                foreach (var fb in fallbacks)
+                    if (IsDryValidGuardCell(fb.X, fb.Y, requireUnoccupied: true)) { finalGuardSpot = fb; break; }
+                if (finalGuardSpot == null)
+                    foreach (var fb in fallbacks)
+                        if (IsDryValidGuardCell(fb.X, fb.Y, requireUnoccupied: false)) { finalGuardSpot = fb; break; }
+            }
+
+            if (finalGuardSpot is { } fgs)
+            {
+                map.Objects.Add(H4ObjectCatalog.CreateGuard(_db, rng, fgs.X, fgs.Y, gVal, spec.GroundBrush, spec.Category));
+                occupied[fgs.X, fgs.Y] = true;
                 guardsPlaced++;
             }
         }

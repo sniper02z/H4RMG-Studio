@@ -1003,17 +1003,20 @@ public sealed partial class H4MapGenerator
             .OrderBy(o => (o.X - half) * (o.X - half) + (o.Y - half) * (o.Y - half))
             .FirstOrDefault();
 
+        bool obelisksEnabled = IsLandmarkEnabled(opts.EnabledBuildings, "Obelisks");
         int vcChoice = opts.VictoryMode switch
         {
             DynamicVictoryMode.AlwaysGrail   => 0,
             DynamicVictoryMode.AlwaysCitadel => centralNeutralTown != null ? 1 : 2,
             DynamicVictoryMode.AlwaysBoss    => 2,
-            _ => rng.Next(centralNeutralTown != null ? 3 : 2) switch
-            {
-                0 => 0, // Grail
-                1 => centralNeutralTown != null ? 1 : 2, // Citadel or Boss
-                _ => 2  // Boss
-            }
+            _ => (!obelisksEnabled
+                ? (centralNeutralTown != null && rng.Next(2) == 0 ? 1 : 2)
+                : rng.Next(centralNeutralTown != null ? 3 : 2) switch
+                {
+                    0 => 0, // Grail
+                    1 => centralNeutralTown != null ? 1 : 2, // Citadel or Boss
+                    _ => 2  // Boss
+                })
         };
 
         if (vcChoice == 2)
@@ -1242,8 +1245,11 @@ public sealed partial class H4MapGenerator
         }
 
         // Otherwise: Unearth the Ancient Grail! (Strictly reachable Obelisks & Buried Grail + no pre-vcDay softlock!)
+        // When user explicitly selected AlwaysGrail, always ensure 3 Gold Obelisks exist so the Grail quest is completable!
         int existingGoldObelisks = map.Objects.OfType<H4AlignedObject>().Count(o => o.TypeName == "obelisk" && o.SubTypeName == "gold");
-        int obelisksToAdd = IsLandmarkEnabled(opts.EnabledBuildings, "Obelisks") ? Math.Max(0, 3 - existingGoldObelisks) : 0;
+        int obelisksToAdd = (opts.VictoryMode == DynamicVictoryMode.AlwaysGrail || obelisksEnabled)
+            ? Math.Max(0, 3 - existingGoldObelisks)
+            : 0;
         for (int tries = 0; tries < 200 && obelisksToAdd > 0; tries++)
         {
             int ox = rng.Next(12, size - 12);
@@ -1351,14 +1357,33 @@ public sealed partial class H4MapGenerator
         bool[,]? reachableMask = null, bool allowBorderPassShortcut = true)
     {
         int size = geom.Size;
+        var blastableAnchors = new HashSet<(int X, int Y)>();
         var blastableCells = new HashSet<(int X, int Y)>();
+        var nonDecorCells = new HashSet<(int X, int Y)>();
         foreach (var o in map.Objects)
         {
-            if (o.Z != 0 || o is not H4AlignedObject ao || ao.TypeName != "decorative") continue;
-            if (ao.SubTypeName is "mountain" or "rock" or "tree" or "wall" or "ice" or "shrub")
-                blastableCells.Add((ao.X, ao.Y));
+            if (o.Z != 0) continue;
+            if (o is H4AlignedObject ao && ao.TypeName == "decorative")
+            {
+                if (ao.SubTypeName is "mountain" or "rock" or "tree" or "wall" or "ice" or "shrub")
+                {
+                    blastableAnchors.Add((ao.X, ao.Y));
+                    blastableCells.Add((ao.X, ao.Y));
+                    // 2x2 mountains block [X..X+1] x [Y..Y+1]; register all 4 cells so ray-casts never abort on non-anchor tiles!
+                    if (ao.SubTypeName == "mountain")
+                    {
+                        blastableCells.Add((ao.X + 1, ao.Y));
+                        blastableCells.Add((ao.X, ao.Y + 1));
+                        blastableCells.Add((ao.X + 1, ao.Y + 1));
+                    }
+                }
+            }
+            else
+            {
+                nonDecorCells.Add((o.X, o.Y));
+            }
         }
-        if (blastableCells.Count == 0) return;
+        if (blastableAnchors.Count == 0) return;
 
         bool IsReach(int x, int y) => reachableMask == null || (geom.IsInside(x, y) && reachableMask[x, y]);
         bool IsDryWalkable(int x, int y)
@@ -1460,9 +1485,10 @@ public sealed partial class H4MapGenerator
                                 }
                                 else if (IsDryWalkable(rx, ry) && !roadMask[rx, ry] && !occupied[rx, ry] && IsReach(rx, ry))
                                 {
-                                    // Ensure outP is genuinely OUTSIDE the outer wall (never inside a ForestMaze inner ring!)
+                                    // For ForestMaze only, ensure outP is genuinely OUTSIDE the outer wall (never inside an inner ring!).
+                                    // Stone Fortresses clamp halfW <= 6 and Oval/Clover minor axes sit inside mb.R, so don't reject them!
                                     int outDist2 = (rx - mb.X) * (rx - mb.X) + (ry - mb.Y) * (ry - mb.Y);
-                                    if (outDist2 < mb.R * mb.R) { wallLine.Clear(); continue; }
+                                    if (mb.IsMaze && outDist2 < mb.R * mb.R) { wallLine.Clear(); continue; }
                                     outsideTile = (rx, ry);
                                     break;
                                 }
@@ -1488,15 +1514,15 @@ public sealed partial class H4MapGenerator
                         if (BoundedWalkDist(outP.X, outP.Y, inP.X, inP.Y, maxSteps: 26, extraBlocked: IsFrontEntrance) >= 0)
                             continue;
 
-                        // Collect every real decorative obstacle along the breach (width +/-2 perpendicular to catch 2x2 mountain anchors!)
+                        // Collect every real decorative obstacle anchor along the breach (width +/-1..2 to catch 2x2 mountain anchors!)
                         var breachSet = new HashSet<(int X, int Y)>();
                         foreach (var (wx, wy) in wallLine)
                         {
-                            for (int dw = -1; dw <= 1; dw++)
+                            for (int dw = -2; dw <= 2; dw++)
                             for (int w = -1; w <= 1; w++)
                             {
                                 int bx = wx + dx * dw + px * w, by = wy + dy * dw + py * w;
-                                if (blastableCells.Contains((bx, by)))
+                                if (blastableAnchors.Contains((bx, by)))
                                     breachSet.Add((bx, by));
                             }
                         }
@@ -1550,7 +1576,7 @@ public sealed partial class H4MapGenerator
         // === (B) REAL BLOCKED-PASS / OBSTACLE BARRIER SHORTCUT (skipped on Portal Arena & PvP Balance; never breaches Keymaster vaults!) ===
         if (allowBorderPassShortcut && eventsPlaced < 2 && rng.NextDouble() < 0.50)
         {
-            var probePool = blastableCells
+            var probePool = blastableAnchors
                 .Where(p => geom.IsInsideWithMargin(p.X, p.Y, 9)
                          && !usedBombs.Contains(p)
                          && !townCenters.Any(tc => (tc.X - p.X) * (tc.X - p.X) + (tc.Y - p.Y) * (tc.Y - p.Y) < 196)
@@ -1566,12 +1592,16 @@ public sealed partial class H4MapGenerator
                 bool foundPass = false;
                 foreach (var (dx, dy) in axes)
                 {
-                    // Walk backwards to find dry walkable, reachable, unoccupied side A — EVERY blocked tile in between MUST be blastable!
+                    // Walk backwards to find dry walkable, reachable side A (don't reject on mountain occupied halo; check !roadMask & !nonDecorCells!)
                     (int X, int Y)? sideA = null;
                     for (int s = 1; s <= 5; s++)
                     {
                         int ax = anchor.X - dx * s, ay = anchor.Y - dy * s;
-                        if (IsDryWalkable(ax, ay) && !occupied[ax, ay] && IsReach(ax, ay)) { sideA = (ax, ay); break; }
+                        if (IsDryWalkable(ax, ay) && !roadMask[ax, ay] && !nonDecorCells.Contains((ax, ay)) && IsReach(ax, ay) && !triggerSpots.Contains((ax, ay)))
+                        {
+                            sideA = (ax, ay);
+                            break;
+                        }
                         if (!geom.IsInside(ax, ay) || !blocked[ax, ay] || !blastableCells.Contains((ax, ay))) break;
                     }
                     // Walk forwards to find dry walkable, reachable side B — EVERY blocked tile in between MUST be blastable!
@@ -1588,7 +1618,7 @@ public sealed partial class H4MapGenerator
                     if (stepsBetween is < 1 or > 5) continue;
                     if (CountOpenNeighbors(a.X, a.Y) < 4 || CountOpenNeighbors(b.X, b.Y) < 4) continue;
 
-                    // Collect all blastable obstacles inside the barrier footprint (including +/-2 around centerline for 2x2 mountain anchors)
+                    // Collect all blastable obstacle anchors inside the barrier footprint (including +/-2 around centerline for 2x2 mountain anchors)
                     var breachSet = new HashSet<(int X, int Y)>();
                     for (int s = 0; s <= stepsBetween + 1; s++)
                     {
@@ -1597,7 +1627,7 @@ public sealed partial class H4MapGenerator
                         for (int ox = -2; ox <= 2; ox++)
                         {
                             int nwx = wx + ox, nwy = wy + oy;
-                            if (blastableCells.Contains((nwx, nwy)))
+                            if (blastableAnchors.Contains((nwx, nwy)))
                                 breachSet.Add((nwx, nwy));
                         }
                     }

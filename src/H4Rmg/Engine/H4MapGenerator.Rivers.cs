@@ -338,6 +338,8 @@ public sealed partial class H4MapGenerator
         int ey = bp.Orientation == "right" ? Math.Min(size - 5, y + 1) : Math.Min(size - 5, y + mh);
         entrance = (ex, ey);
         blocked[entrance.X, entrance.Y] = false;
+        // Leave exact mine entrance tile unoccupied so Step 8 places the mine's guard directly on it!
+        occupied[entrance.X, entrance.Y] = false;
     }
 
     private static void PlaceLakeShipyardsOrBoats(
@@ -494,7 +496,7 @@ public sealed partial class H4MapGenerator
     private static bool TryFindCoastalShipyardSpot(
         H4GridGeometry geom, H4TerrainLayer? layer, int[,] zoneGrid, bool[,] isWater, bool[,] blocked,
         int zoneId, int cx, int cy, out (int X, int Y) shipPos, out (int X, int Y) landEntry, out bool faceRight,
-        bool strictShipyardFootprint = true)
+        bool strictShipyardFootprint = true, Func<int, int, bool>? extraReject = null)
     {
         double bestDist = double.MaxValue;
         shipPos = default;
@@ -505,6 +507,7 @@ public sealed partial class H4MapGenerator
         foreach (var (x, y) in geom.EnumerateAllCells())
         {
             if (!geom.IsInsideWithMargin(x, y, 6) || zoneGrid[x, y] != zoneId) continue;
+            if (extraReject != null && extraReject(x, y)) continue;
 
             if (strictShipyardFootprint)
             {
