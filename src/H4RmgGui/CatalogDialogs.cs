@@ -133,6 +133,7 @@ public sealed class BiomeSelectorDialog : Form
     private Control WrapListWithToolbar(ListView lv, HashSet<string> targetSet, bool en)
     {
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
@@ -217,6 +218,7 @@ public sealed class ArtifactSelectorDialog : Form
         Font = new Font("Segoe UI", 9.5f);
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(10) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -416,6 +418,7 @@ public sealed class BuildingSelectorDialog : Form
         {
             var page = new TabPage(title) { BackColor = Color.FromArgb(30, 35, 45), ForeColor = Color.White, Padding = new Padding(8) };
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             page.Controls.Add(layout);

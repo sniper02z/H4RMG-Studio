@@ -12,7 +12,7 @@ namespace H4RmgGui;
 /// </summary>
 public sealed class MainForm : Form
 {
-    public const string AppVersion = "v1.25";
+    public const string AppVersion = "v1.25.1";
     private readonly ComboBox _cmbLanguage;
     private readonly ComboBox _cmbProfile;
     private readonly TextBox _txtDataDir;
@@ -364,29 +364,33 @@ public sealed class MainForm : Form
             Padding = new Padding(10),
             BackColor = Color.FromArgb(20, 24, 32)
         };
+        rightLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rightLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.Controls.Add(rightLayout, 1, 0);
 
-        var topBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 6, RowCount = 1 };
+        var topBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 6, RowCount = 1 };
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _lblStats = new Label
         {
             Dock = DockStyle.Fill,
-            AutoSize = true,
+            AutoSize = false,
+            AutoEllipsis = true,
+            Height = 28,
             Text = "Нажмите «Сгенерировать превью»",
             Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold),
             ForeColor = Color.FromArgb(245, 200, 95),
             TextAlign = ContentAlignment.MiddleLeft,
-            Margin = new Padding(0, 4, 8, 4)
+            Margin = new Padding(0, 2, 8, 2)
         };
         topBar.Controls.Add(_lblStats, 0, 0);
 
@@ -429,7 +433,9 @@ public sealed class MainForm : Form
         _lblHoverInfo = new Label
         {
             Dock = DockStyle.Fill,
-            AutoSize = true,
+            AutoSize = false,
+            AutoEllipsis = true,
+            Height = 22,
             Text = "Колёсико — зум, перетаскивание — панорама, двойной клик — сброс",
             Font = new Font(Font.FontFamily, 8.8f, FontStyle.Bold),
             ForeColor = Color.FromArgb(145, 215, 255),
@@ -444,7 +450,9 @@ public sealed class MainForm : Form
         _lblLegend = new Label
         {
             Dock = DockStyle.Fill,
-            AutoSize = true,
+            AutoSize = false,
+            AutoEllipsis = true,
+            Height = 20,
             Text = "■ Towns   ★ Boss Heroes   ● Mines   ◆ Shipyards   ◆ Gates   ○---○ Portals   ◆ Banks   ◆ Blast",
             Font = new Font(Font.FontFamily, 8.3f),
             ForeColor = Color.FromArgb(175, 185, 200),

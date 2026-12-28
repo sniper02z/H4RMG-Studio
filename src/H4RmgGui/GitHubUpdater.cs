@@ -186,8 +186,8 @@ public sealed class UpdateDialog : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
         Text = _en ? "Check for Updates — H4RMG Studio" : "Проверка обновлений — H4RMG Studio";
-        Size = new Size(560, 400);
-        MinimumSize = new Size(460, 320);
+        Size = new Size(640, 460);
+        MinimumSize = new Size(480, 340);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.Sizable;
         BackColor = Color.FromArgb(30, 35, 45);
@@ -201,6 +201,7 @@ public sealed class UpdateDialog : Form
             RowCount = 4,
             Padding = new Padding(14)
         };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -210,7 +211,10 @@ public sealed class UpdateDialog : Form
         _lblStatus = new Label
         {
             Dock = DockStyle.Fill,
-            AutoSize = true,
+            AutoSize = false,
+            AutoEllipsis = true,
+            Height = 26,
+            TextAlign = ContentAlignment.MiddleLeft,
             Font = new Font(Font.FontFamily, 10f, FontStyle.Bold),
             ForeColor = Color.FromArgb(245, 200, 95),
             Text = _en
@@ -246,7 +250,9 @@ public sealed class UpdateDialog : Form
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Margin = new Padding(0)
         };
 
