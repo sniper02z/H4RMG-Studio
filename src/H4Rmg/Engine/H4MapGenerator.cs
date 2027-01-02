@@ -1784,7 +1784,7 @@ public sealed partial class H4MapGenerator
             }
         }
 
-        // For ocean/island maps: place 1..3 paired coastal Ferries (Ferry..Ferry6) linking different zones across water!
+        // For ocean/island maps: place 1..3 paired coastal Ferries with exact coastline-matched orientation (Ferry1..4)!
         if (isOceanMap && tpl.Zones.Count >= 2)
         {
             var placedCoastSpots = map.Objects
@@ -1794,27 +1794,25 @@ public sealed partial class H4MapGenerator
             bool TooCloseToCoastStruct(int cxF, int cyF) =>
                 placedCoastSpots.Any(cs => (cs.X - cxF) * (cs.X - cxF) + (cs.Y - cyF) * (cs.Y - cyF) < 25);
 
-            int ferryCh = 1;
-            for (int zi = 0; zi + 1 < tpl.Zones.Count && ferryCh <= 3; zi += 2)
+            int ferryPairs = 0;
+            for (int zi = 0; zi + 1 < tpl.Zones.Count && ferryPairs < 3; zi += 2)
             {
                 var za = tpl.Zones[zi];
                 var zb = tpl.Zones[zi + 1];
                 if (!townGates.TryGetValue(za.Id, out var ga) || !townGates.TryGetValue(zb.Id, out var gb)) continue;
-                if (TryFindFerrySpot(geom, layer, zoneGrid, isWater, blocked, za.Id, ga.X - 10, ga.Y + 10, out var fa, extraReject: TooCloseToCoastStruct) &&
-                    TryFindFerrySpot(geom, layer, zoneGrid, isWater, blocked, zb.Id, gb.X - 10, gb.Y + 10, out var fb, extraReject: TooCloseToCoastStruct))
+                if (TryFindFerrySpot(geom, layer, zoneGrid, isWater, blocked, za.Id, ga.X - 10, ga.Y + 10, out var fa, out int oriA, extraReject: TooCloseToCoastStruct) &&
+                    TryFindFerrySpot(geom, layer, zoneGrid, isWater, blocked, zb.Id, gb.X - 10, gb.Y + 10, out var fb, out int oriB, extraReject: TooCloseToCoastStruct))
                 {
                     map.Objects.RemoveAll(o => o.Z == 0 && o is H4AlignedObject ao && ao.TypeName == "decorative"
-                        && ((ao.X >= fa.X - 1 && ao.X <= fa.X + 1 && ao.Y >= fa.Y - 2 && ao.Y <= fa.Y + 2)
-                         || (ao.X >= fb.X - 1 && ao.X <= fb.X + 1 && ao.Y >= fb.Y - 2 && ao.Y <= fb.Y + 2)));
-                    map.Objects.Add(H4ObjectCatalog.CreateFerry(fa.X, fa.Y, ferryCh));
-                    map.Objects.Add(H4ObjectCatalog.CreateFerry(fb.X, fb.Y, ferryCh));
-                    MarkRect(blocked, size, fa.X, fa.Y, fa.X + 1, fa.Y + 1);
-                    MarkRect(blocked, size, fb.X, fb.Y, fb.X + 1, fb.Y + 1);
-                    MarkRect(occupied, size, fa.X - 1, fa.Y - 2, fa.X + 1, fa.Y + 2);
-                    MarkRect(occupied, size, fb.X - 1, fb.Y - 2, fb.X + 1, fb.Y + 2);
+                        && ((Math.Abs(ao.X - fa.X) <= 2 && Math.Abs(ao.Y - fa.Y) <= 2)
+                         || (Math.Abs(ao.X - fb.X) <= 2 && Math.Abs(ao.Y - fb.Y) <= 2)));
+                    map.Objects.Add(H4ObjectCatalog.CreateFerry(fa.X, fa.Y, oriA));
+                    map.Objects.Add(H4ObjectCatalog.CreateFerry(fb.X, fb.Y, oriB));
+                    MarkRect(occupied, size, fa.X - 2, fa.Y - 2, fa.X + 2, fa.Y + 2);
+                    MarkRect(occupied, size, fb.X - 2, fb.Y - 2, fb.X + 2, fb.Y + 2);
                     placedCoastSpots.Add(fa);
                     placedCoastSpots.Add(fb);
-                    ferryCh++;
+                    ferryPairs++;
                 }
             }
         }

@@ -576,16 +576,20 @@ public sealed partial class H4MapGenerator
     }
 
     /// <summary>
-    /// Finds a coastal spot matching the EXACT single orientation of `water objects.Ferry` (verified in heroes4.h4r):
-    /// wooden pier posts on dry shore along -Y (y-1..y), splash/teleport water end extending into open water along +Y (y+1..y+2).
-    /// Guarantees the Ferry pier always extends perpendicularly from dry beach straight into open water!
+    /// Finds a coastal spot and selects the EXACT matching Ferry orientation (1..4) verified from Conquest of Four lakes.h4c:
+    ///   1 ("Ferry"):  anchor (x,y) on DRY LAND, dry shore -Y (y-1..y-2), open water +Y (y+1..y+2)
+    ///   2 ("Ferry2"): anchor (x,y) on DRY LAND, dry shore -X (x-1..x-2), open water +X (x+1..x+2)
+    ///   3 ("Ferry3"): anchor (x,y) on WATER,    open water -Y (y-1..y-2), dry shore +Y (y+1..y+2)
+    ///   4 ("Ferry4"): anchor (x,y) on WATER,    open water -X (x-1..x-2), dry shore +X (x+1..x+2)
+    /// Guarantees every Ferry pier ALWAYS has wooden posts on dry beach and splash/water end facing open sea!
     /// </summary>
     private static bool TryFindFerrySpot(
         H4GridGeometry geom, H4TerrainLayer? layer, int[,] zoneGrid, bool[,] isWater, bool[,] blocked,
-        int zoneId, int cx, int cy, out (int X, int Y) ferryPos, Func<int, int, bool>? extraReject = null)
+        int zoneId, int cx, int cy, out (int X, int Y) ferryPos, out int orientation, Func<int, int, bool>? extraReject = null)
     {
         double bestDist = double.MaxValue;
         ferryPos = default;
+        orientation = 1;
         bool found = false;
 
         bool IsDryShore(int px, int py)
@@ -601,19 +605,57 @@ public sealed partial class H4MapGenerator
             if (!geom.IsInsideWithMargin(x, y, 6) || zoneGrid[x, y] != zoneId) continue;
             if (extraReject != null && extraReject(x, y)) continue;
 
-            // Anchor (x, y) sits right at the water's edge:
-            // - Dry beach & approach behind the pier (-Y): (x, y), (x, y-1), (x, y-2), plus lateral shore (x-1, y-1) or (x+1, y-1)
-            // - Open sea water in front of the pier (+Y): (x, y+1), (x, y+2), (x-1, y+2), (x+1, y+2)
-            if (!IsDryShore(x, y) || !IsDryShore(x, y - 1) || !IsDryShore(x, y - 2)) continue;
-            if (!IsDryShore(x - 1, y - 1) && !IsDryShore(x + 1, y - 1)) continue;
-            if (!IsOpenSea(x, y + 1) || !IsOpenSea(x, y + 2)) continue;
-            if (!IsOpenSea(x - 1, y + 2) && !IsOpenSea(x + 1, y + 2)) continue;
+            // Evaluate the 4 cardinal orientations anchored at dry shore tile (x, y):
+            //   ori=1: dry (x,y), (x,y-1), (x,y-2), sea (x,y+1), (x,y+2) -> place at (x, y)
+            //   ori=2: dry (x,y), (x-1,y), (x-2,y), sea (x+1,y), (x+2,y) -> place at (x, y)
+            //   ori=3: dry (x,y), (x,y+1), (x,y+2), sea (x,y-1), (x,y-2) -> place at water tile (x, y-1)
+            //   ori=4: dry (x,y), (x+1,y), (x+2,y), sea (x-1,y), (x-2,y) -> place at water tile (x-1, y)
+            if (!IsDryShore(x, y)) continue;
+
+            int matchedOri = 0;
+            (int X, int Y) anchor = default;
+
+            if (IsDryShore(x, y - 1) && IsDryShore(x, y - 2)
+                && IsDryShore(x - 1, y - 1) && IsDryShore(x + 1, y - 1)
+                && IsOpenSea(x, y + 1) && IsOpenSea(x, y + 2)
+                && IsOpenSea(x - 1, y + 1) && IsOpenSea(x + 1, y + 1))
+            {
+                matchedOri = 1;
+                anchor = (x, y);
+            }
+            else if (IsDryShore(x - 1, y) && IsDryShore(x - 2, y)
+                && IsDryShore(x - 1, y - 1) && IsDryShore(x - 1, y + 1)
+                && IsOpenSea(x + 1, y) && IsOpenSea(x + 2, y)
+                && IsOpenSea(x + 1, y - 1) && IsOpenSea(x + 1, y + 1))
+            {
+                matchedOri = 2;
+                anchor = (x, y);
+            }
+            else if (IsDryShore(x, y + 1) && IsDryShore(x, y + 2)
+                && IsDryShore(x - 1, y + 1) && IsDryShore(x + 1, y + 1)
+                && IsOpenSea(x, y - 1) && IsOpenSea(x, y - 2)
+                && IsOpenSea(x - 1, y - 1) && IsOpenSea(x + 1, y - 1))
+            {
+                matchedOri = 3;
+                anchor = (x, y - 1);
+            }
+            else if (IsDryShore(x + 1, y) && IsDryShore(x + 2, y)
+                && IsDryShore(x + 1, y - 1) && IsDryShore(x + 1, y + 1)
+                && IsOpenSea(x - 1, y) && IsOpenSea(x - 2, y)
+                && IsOpenSea(x - 1, y - 1) && IsOpenSea(x - 1, y + 1))
+            {
+                matchedOri = 4;
+                anchor = (x - 1, y);
+            }
+
+            if (matchedOri == 0) continue;
 
             double d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
             if (d2 < bestDist)
             {
                 bestDist = d2;
-                ferryPos = (x, y);
+                ferryPos = anchor;
+                orientation = matchedOri;
                 found = true;
             }
         }

@@ -258,19 +258,22 @@ public static class H4ObjectCatalog
     };
 
     /// <summary>
-    /// Coastal Ferry (channels 1..6, teleports heroes across water to the paired Ferry of the same channel).
-    /// Verified byte-for-byte from v29 Cross Island.h4c: TypeId = 29 ("ferry"), SubTypeId = ch-1, SubTypeName = "1".."6".
+    /// Coastal Ferry (orientations 1..4 for the 4 cardinal shorelines, verified from Conquest of Four lakes.h4c &amp; heroes4.h4r):
+    ///   1 ("Ferry"):  anchor on LAND, dry shore -Y, open water +Y
+    ///   2 ("Ferry2"): anchor on LAND, dry shore -X, open water +X
+    ///   3 ("Ferry3"): anchor on WATER, open water -Y, dry shore +Y
+    ///   4 ("Ferry4"): anchor on WATER, open water -X, dry shore +X
     /// </summary>
-    public static H4AlignedObject CreateFerry(int x, int y, int channel, int z = 0)
+    public static H4AlignedObject CreateFerry(int x, int y, int orientation, int z = 0)
     {
-        int ch = Math.Clamp(channel, 1, 6);
-        string defName = ch == 1 ? "water objects.Ferry" : $"water objects.Ferry{ch}";
+        int ori = Math.Clamp(orientation, 1, 4);
+        string defName = ori == 1 ? "water objects.Ferry" : $"water objects.Ferry{ori}";
         return new H4AlignedObject
         {
             X = x, Y = y, Z = z,
             DefName = defName,
             TypeId = 29, TypeName = "ferry",
-            SubTypeId = (ushort)(ch - 1), SubTypeName = ch.ToString(),
+            SubTypeId = (ushort)(ori - 1), SubTypeName = ori.ToString(),
             SubType2Id = 0, SubType2Name = ""
         };
     }
