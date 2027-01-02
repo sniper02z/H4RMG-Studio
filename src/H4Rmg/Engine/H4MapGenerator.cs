@@ -3975,15 +3975,68 @@ public sealed partial class H4MapGenerator
                 return true;
             }
 
+            bool IsCleanGuardCell(int gx, int gy)
+            {
+                if (!geom.IsInsideWithMargin(gx, gy, 5)) return false;
+                if (hazard[gx, gy] || taken[gx, gy]) return false;
+                if (z == 0 && surfBlocked[gx, gy]) return false;
+                var gt = geom.GetTile(layer, gx, gy);
+                if (gt.CaveStone != H4CaveStone.None || gt.Road != H4Road.None) return false;
+                if (gt.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) return false;
+                return true;
+            }
+
             foreach (var o in map.Objects)
             {
                 if (o.Z != z || !IsLandLootObject(o) || !geom.IsInside(o.X, o.Y)) continue;
                 bool isClipped = hazard[o.X, o.Y] || (z == 0 && surfBlocked[o.X, o.Y]);
                 if (!isClipped) continue;
 
+                // Detect if this pickup has an adjacent non-anti-steal guard that also needs a clean adjacent tile!
+                (int X, int Y)? adjGuardKey = null;
+                List<H4ArmyObject>? adjGuardsToMove = null;
+                int prefGdx = 1, prefGdy = 1;
+                if (!antiSteal && !armiesByCell.ContainsKey((o.X, o.Y)))
+                {
+                    foreach (var (gdx, gdy) in new[] { (1, 1), (0, 1) })
+                    {
+                        var gk = (o.X + gdx, o.Y + gdy);
+                        if (armiesByCell.TryGetValue(gk, out var ag))
+                        {
+                            adjGuardKey = gk;
+                            adjGuardsToMove = ag;
+                            prefGdx = gdx;
+                            prefGdy = gdy;
+                            break;
+                        }
+                    }
+                }
+
+                bool TryFindAdjacentGuardCell(int sx, int sy, out (int X, int Y) gSpot)
+                {
+                    if (IsCleanGuardCell(sx + prefGdx, sy + prefGdy))
+                    {
+                        gSpot = (sx + prefGdx, sy + prefGdy);
+                        return true;
+                    }
+                    foreach (var (dx, dy) in H4GridGeometry.Dirs8)
+                    {
+                        if (IsCleanGuardCell(sx + dx, sy + dy))
+                        {
+                            gSpot = (sx + dx, sy + dy);
+                            return true;
+                        }
+                    }
+                    gSpot = default;
+                    return false;
+                }
+
                 int origZone = (z == 0 && zoneGrid != null) ? zoneGrid[o.X, o.Y] : -1;
                 // Spiral outward (up to rad 6) to find nearest clean, open, dry tile in the SAME zone without crossing walls!
+                // When !antiSteal and an adjacent guard exists, require a clean adjacent cell for the guard too so
+                // guards NEVER get stacked directly onto the artifact/loot tile when Anti-Steal is OFF!
                 (int X, int Y)? safeSpot = null;
+                (int X, int Y)? safeGuardSpot = null;
                 for (int rad = 1; rad <= 6 && safeSpot == null; rad++)
                 for (int dy = -rad; dy <= rad && safeSpot == null; dy++)
                 for (int dx = -rad; dx <= rad && safeSpot == null; dx++)
@@ -3998,6 +4051,11 @@ public sealed partial class H4MapGenerator
                     if (nt.Road != H4Road.None || nt.CaveStone != H4CaveStone.None) continue;
                     if (nt.Terrain is H4Terrain.WaterDeep or H4Terrain.WaterShallow or H4Terrain.WaterRiver) continue;
                     if (rad > 2 && !HasClearLocalLine(o.X, o.Y, nx, ny)) continue;
+                    if (adjGuardsToMove != null)
+                    {
+                        if (!TryFindAdjacentGuardCell(nx, ny, out var gs)) continue;
+                        safeGuardSpot = gs;
+                    }
                     safeSpot = (nx, ny);
                 }
 
@@ -4012,28 +4070,11 @@ public sealed partial class H4MapGenerator
                         foreach (var g in guards) { g.X = sp.X; g.Y = sp.Y; }
                         armiesByCell.Remove((oldX, oldY));
                     }
-                    else if (!antiSteal)
+                    else if (adjGuardsToMove != null && adjGuardKey is { } gk && safeGuardSpot is { } gs)
                     {
-                        // Also relocate adjacent non-anti-steal guard standing at (oldX+1, oldY+1) or (oldX, oldY+1)
-                        foreach (var (gdx, gdy) in new[] { (1, 1), (0, 1) })
-                        {
-                            var gk = (oldX + gdx, oldY + gdy);
-                            if (armiesByCell.TryGetValue(gk, out var adjGuards))
-                            {
-                                int ngX = sp.X + gdx, ngY = sp.Y + gdy;
-                                if (geom.IsInside(ngX, ngY) && !hazard[ngX, ngY] && !taken[ngX, ngY] && !(z == 0 && surfBlocked[ngX, ngY]))
-                                {
-                                    foreach (var g in adjGuards) { g.X = ngX; g.Y = ngY; }
-                                    taken[ngX, ngY] = true;
-                                }
-                                else
-                                {
-                                    foreach (var g in adjGuards) { g.X = sp.X; g.Y = sp.Y; }
-                                }
-                                armiesByCell.Remove(gk);
-                                break;
-                            }
-                        }
+                        foreach (var g in adjGuardsToMove) { g.X = gs.X; g.Y = gs.Y; }
+                        taken[gs.X, gs.Y] = true;
+                        armiesByCell.Remove(gk);
                     }
                 }
                 else
@@ -4044,18 +4085,10 @@ public sealed partial class H4MapGenerator
                         foreach (var g in orphanGuards) toRemove.Add(g);
                         armiesByCell.Remove((o.X, o.Y));
                     }
-                    else if (!antiSteal)
+                    else if (adjGuardsToMove != null && adjGuardKey is { } gk)
                     {
-                        foreach (var (gdx, gdy) in new[] { (1, 1), (0, 1) })
-                        {
-                            var gk = (o.X + gdx, o.Y + gdy);
-                            if (armiesByCell.TryGetValue(gk, out var adjOrphans))
-                            {
-                                foreach (var g in adjOrphans) toRemove.Add(g);
-                                armiesByCell.Remove(gk);
-                                break;
-                            }
-                        }
+                        foreach (var g in adjGuardsToMove) toRemove.Add(g);
+                        armiesByCell.Remove(gk);
                     }
                 }
             }
